@@ -165,7 +165,7 @@ const hh=t=>t.slice(11,13)+"h";
 const lin=(x,a,b)=>{if(x==null||isNaN(x))return 0;if(a<b){if(x<=a)return 0;if(x>=b)return 100;return (x-a)/(b-a)*100}if(x>=a)return 0;if(x<=b)return 100;return (a-x)/(a-b)*100};
 const two=(x,lo0,lo100,hi100,hi0)=>x<lo100?lin(x,lo0,lo100):(x>hi100?lin(x,hi0,hi100):100);
 const pw=(x,p)=>{if(x<=p[0][0])return p[0][1];for(let i=1;i<p.length;i++)if(x<=p[i][0]){const[a,b]=p[i-1],[c,d]=p[i];return b+(d-b)*(x-a)/(c-a)}return p[p.length-1][1]};
-const CROPS={SOJA:{g:[20,30],a:[18,35],crit:18,nome:"Soja"},MILHO:{g:[16,30],a:[12,35],crit:12,nome:"Milho"}};
+const CROPS={SOJA:{g:[20,30],a:[18,35],crit:18,nome:"Soja"},MILHO:{g:[20,30],a:[15,40],crit:15,nome:"Milho"}};
 
 /* ---------- estado ---------- */
 const S={mode:"cidade",place:null,crop:null,data:null,res:null};
@@ -271,11 +271,12 @@ function compute(D,crop){
   r.temporal=THUNDER_ALTO.includes(r.icon)?"alto":THUNDER_MOD.includes(r.icon)?"moderado":"baixo";
   r.P6=back(r.t,6);r.P24=back(r.t,24);r.P72=back(r.t,72);
   r.pop2=Math.max(...H.slice(i,i+2).map(x=>x.pop));r.pop6=Math.max(...H.slice(i,i+6).map(x=>x.pop));
-  let tr=(r.u!=null&&r.u<75&&r.P24<10&&r.P1<0.1)?2:((r.u==null||r.u>90||r.P24>25||r.P1>=0.1)?0:1);if(r.P6>5)tr=Math.max(0,tr-1);r.traf=tr;
+  let tr=2;if(r.u!=null&&r.u>=90)tr=1;else if(r.u!=null&&r.u>=75&&(r.P24>=10||r.P6>5))tr=1;if(r.P1>=0.1||r.P24>25)tr=0;r.traf=tr;
+  r.soloCls=r.u==null?null:(r.u<10?"muito seco":r.u<25?"seco":r.u<75?"intermediário":r.u<90?"úmido":"muito úmido");
   const s=solar(r.t);r.elev=s.elev;r.Rso=s.Rso});
  // motor de molhamento (respostas 14–17, 43)
- let st="seco",uds=0,wetH=0,lvl=60,buf=[];const cond=i=>H[i]&&H[i].IFO>=71&&H[i].dd<=0.5;
- H.forEach((r,i)=>{buf.push(r.P1);if(buf.length>6)buf.shift();const P6=buf.reduce((a,b)=>a+b,0);const rain=r.P1>=0.1,cd=cond(i)&&(cond(i+1)||st==="orvalho");
+ let st="seco",uds=0,wetH=0,lvl=60,buf=[];const cond=i=>H[i]&&((H[i].IFO>=71&&H[i].dd<=1)||H[i].UR>=90);
+ H.forEach((r,i)=>{buf.push(r.P1);if(buf.length>6)buf.shift();const P6=buf.reduce((a,b)=>a+b,0);const rain=r.P1>=0.1,cd=cond(i);
   if(rain||cd){if(st!=="orvalho"&&st!=="chuva")wetH=0;st=rain?"chuva":"orvalho";wetH++;uds=0;lvl=(wetH>=9||P6>5)?120:((wetH>=4||P6>=1)?90:60)}
   else if(st!=="seco"){st="secando";uds+=Math.max(0,r.IPSA-40);if(uds>=lvl&&r.dd>=3)st="seco"}
   r.state=st;r.MFE=(st==="orvalho"||st==="chuva");r.MDE=st==="seco"?0:st==="secando"?Math.min(60,Math.max(20,100*(1-uds/lvl))):100});
@@ -296,13 +297,13 @@ function compute(D,crop){
   const ISO=0.35*lin(r.P24,25,10)+0.25*lin(r.P72,50,25)+0.20*rec+0.20*lin(et0[r.t.slice(0,10)]||0,1.5,3);
   const f24=fwd(i,1,25),f2472=fwd(i,25,73),f72=fwd(i,1,73),imax=Math.max(0,...H.slice(i+1,i+25).map(x=>x.P1));const u=r.u==null?50:r.u;let s24,s72;
   if(u<40){s24=two(f24,2,5,20,35);s72=two(f2472,5,10,30,50)}else if(u<=75){s24=lin(f24,35,15);s72=lin(f2472,50,20)}else{s24=lin(f24,35,5);s72=lin(f2472,50,10)}
-  const IHE=0.60*two(u,25,40,75,90)+0.25*s24+0.15*s72;const mn48=Math.min(...H.slice(i,i+48).map(x=>x.Ts).filter(x=>x!=null));const ITE=0.80*two(r.Ts,L.a[0],L.g[0],L.g[1],L.a[1])+0.20*lin(mn48,L.crit,L.g[0]);
+  const IHE=0.60*two(u,10,25,75,90)+0.25*s24+0.15*s72;const mn48=Math.min(...H.slice(i,i+48).map(x=>x.Ts).filter(x=>x!=null));const ITE=0.80*two(r.Ts,L.a[0],L.g[0],L.g[1],L.a[1])+0.20*lin(mn48,L.crit,L.g[0]);
   const IEX=0.50*lin(f72,50,30)+0.30*lin(imax,25,10)+0.20*(r.temporal==="alto"?0:r.temporal==="moderado"?50:100);
   r.IOCS=0.30*ISO+0.30*IHE+0.20*ITE+0.20*IEX;r.f24=f24;r.f72=f72;r.imax=imax;
   let frio=0,run=0;H.slice(i,i+24).forEach(x=>{run=x.Ts<L.crit?run+1:0;frio=Math.max(frio,run)});
-  const bl=[];if(u>90)bl.push("solo saturado");if(r.P1>=0.1)bl.push("chuva");if(f72>50)bl.push("mais de 50 mm em 72 h");if(imax>25)bl.push("chuva intensa em 24 h");if(r.temporal==="alto")bl.push("temporal");if(r.day&&r.Ts<L.crit)bl.push("solo frio");
+  const bl=[];if(u>=90)bl.push("solo muito úmido");if(u<10)bl.push("solo muito seco");if(r.P1>=0.1)bl.push("chuva");if(f72>50)bl.push("mais de 50 mm em 72 h");if(imax>25)bl.push("chuva intensa em 24 h");if(r.temporal==="alto")bl.push("temporal");if(r.day&&r.Ts<L.crit)bl.push("solo frio");
   r.semBl=bl;r.semSeca=r.P1<0.1&&r.pop<50&&r.traf>0});
- H.forEach((r,i)=>{let n=0;for(let q=i;q<H.length&&H[q].semSeca;q++)n++;if(n<3&&!r.semBl.length)r.semBl.push("janela seca menor que 3 h");r.sem=r.semBl.length?"r":(r.IOCS>=75?"g":r.IOCS>=60?"y":"r")});
+ H.forEach((r,i)=>{let n=0;for(let q=i;q<H.length&&H[q].semSeca;q++)n++;if(n<3&&!r.semBl.length)r.semBl.push(r.traf===0?"trafegabilidade baixa":"janela seca menor que 3 h");r.sem=r.semBl.length?"r":(r.IOCS>=75?"g":r.IOCS>=60?"y":"r")});
  /* ---- secagem (respostas 2a, 9, 22–24) ---- */
  H.forEach(r=>{r.util=r.IPSA>=70&&r.state==="seco"&&r.P1<0.1&&r.pop2<20&&r.temporal!=="alto"&&r.vis>=1;r.sec=r.util?"g":(r.IPSA>=55?"y":"r")});
  /* ---- radiação (respostas 44–47) ---- */
@@ -316,11 +317,13 @@ function compute(D,crop){
  /* ---- ponto de orvalho (respostas 15, 18–21, 42–43) ---- */
  H.forEach(r=>{r.orv=r.IFO>=71?"b":r.IFO>=31?"y":"g"});
  /* ---- horas operacionais (respostas 34–40) ---- */
- H.forEach((r,i)=>{r.pulv=r.T>=15&&r.T<=35&&(r.UR/r.T)>=2.4&&r.h2r>4&&r.traf>0;
-  const chuvaAgora=r.P1>=0.1?0:(r.pop2>50?0:r.pop2>=20?50:100);const post=fwd(i,4,25);
-  const postS=post<2?(r.T>30?50:100):two(post,2,5,20,35); // abaixo de 2 mm = atenção (literatura; nota ao Floss)
-  r.IACA=0.40*chuvaAgora+0.30*postS+0.20*(r.traf*50)+0.10*lin(r.v,25,15);
-  r.adub=r.IACA>=75&&r.P1<0.1&&r.temporal!=="alto"&&r.traf>0&&r.g<=40;
+ H.forEach((r,i)=>{r.pulv=r.T>=20&&r.T<=30&&r.UR>=55&&(r.UR/r.T)>=2.4&&r.v>=6&&r.v<=11&&r.gu<=12&&r.dT>=2&&r.dT<=8&&r.h2r>4;
+  const chuvaAgora=r.P1>=0.1?0:(r.pop2>50?0:r.pop2>=20?50:100);
+  const c24=fwd(i,1,25),c48=fwd(i,25,49),c120=fwd(i,49,121);const cUtil=c24+0.5*c48+0.25*c120;
+  const postS=lin(cUtil,0,20);const Tref=r.Ts!=null?r.Ts:r.T;const fT=1-0.4*Math.min(1,Math.max(0,(Tref-20)/15));
+  r.cUtil=cUtil;r.c24=c24;r.hUtil=(()=>{for(let q=i+1;q<Math.min(H.length,i+121);q++)if(H[q].P1>=0.5)return q-i;return null})();
+  r.IACA=(0.40*chuvaAgora+0.30*postS+0.20*(r.traf*50)+0.10*lin(r.v,25,15))*fT;
+  r.adub=r.IACA>=75&&r.P1<0.1&&r.temporal!=="alto"&&r.g<=40;
   const visS=r.vis>=5?100:r.vis>=1?50:0;
   r.IOG=0.35*chuvaAgora+0.30*(r.traf*50)+0.15*((lin(r.v,30,20)+lin(r.g,50,35))/2)+0.10*visS+0.10*(r.temporal==="alto"?0:r.temporal==="moderado"?50:100);
   const b=[];if(r.temporal==="alto")b.push("temporal");if(r.P1>=0.1)b.push("chuva");if(r.traf===0)b.push("trafegabilidade");if(r.g>60)b.push("rajada");if(r.vis<1)b.push("visibilidade");
@@ -341,7 +344,7 @@ function compute(D,crop){
   r.mFav=r.T>=20&&r.T<=28&&(r.MFE||r.UR>=90)&&r.UR>=85&&r.IPSA<60});
  const pre=x=>0.45*x.mII+0.25*x.mID+0.30*(x.mIPb+5);const mean=(a,b,fn)=>{const s=H.slice(a,b);return s.reduce((p,q)=>p+fn(q),0)/s.length};
  const dlt=mean(24,72,pre)-mean(0,24,pre);const tend=dlt<=-20?0:dlt<=-5?25:dlt<5?50:dlt<20?75:100;
- H.forEach(x=>{x.IFM=0.45*x.mII+0.25*x.mID+0.30*(x.mIPb+0.10*tend)});
+ H.forEach(x=>{x.IFM=Math.min(100,0.45*x.mII+0.25*x.mID+0.30*(x.mIPb+0.10*tend))});
  const man={tend,dlt,blk:(a,b)=>{const s=H.slice(a,b);const m=s.reduce((p,q)=>p+q.IFM,0)/s.length;return{nota:m,fav:s.filter(x=>x.mFav).length,n:s.length}}};
  let jan=null;for(let i=0;i<72&&i<H.length;i++){if(H[i].IFM>=61){let j=i;while(j<72&&j<H.length&&H[j].IFM>=61)j++;if(j-i>=3){jan={i,j};break}i=j}}man.jan=jan;
  /* ---- mofo-branco (p. 23, respostas 1b, 2d, 48–54) ---- */
@@ -397,7 +400,7 @@ const kpi=(lab,val,sub="",c="")=>`<div class="kpi"><span>${lab}</span><b class="
 const hero=(lab,txt,c,sub)=>`<div class="state"><small>${lab}</small><b class="${CLS[c]}">${txt}</b>${sub?`<span>${sub}</span>`:""}</div>`;
 const legend=items=>`<section class="panel side"><h3>Legenda</h3><ul class="legend">${items.map(([c,t])=>`<li><span class="dot" style="background:var(--${c==="g"?"ok":c==="y"?"warn":c==="r"?"bad":"blue"})"></span>${t}</li>`).join("")}</ul></section>`;
 const racional=(items,obj)=>`<section class="panel side"><h3>Racional / origem das informações</h3><ul>${items.map(i=>`<li>${i}</li>`).join("")}</ul>${obj?`<p class="loc"><b>Objetivo:</b> ${obj}</p>`:""}</section>`;
-const notes=items=>`<section class="notes"><h3>Para validação do Floss</h3><ul>${items.map(([k,t])=>`<li class="${k}"><span class="tag">${k==="q"?"Pergunta da 2ª rodada":k==="p"?"Escolha provisória":"Nota"}</span>${t}</li>`).join("")}</ul></section>`;
+const notes=items=>`<section class="notes"><h3>Critérios aplicados nesta versão</h3><ul>${items.map(([k,t])=>`<li class="${k}"><span class="tag">${k==="q"?"Pergunta":k==="p"?"Parâmetro inicial a calibrar":"Nota"}</span>${t}</li>`).join("")}</ul></section>`;
 function vtable(rows){return`<section class="panel side"><h3>Variáveis agora</h3><div class="tbl"><table><thead><tr><th>Variável</th><th>Leitura</th><th>Verde</th><th>Amarelo</th><th>Vermelho</th></tr></thead><tbody>${rows.map(([n,v,g,y,r,c])=>`<tr><td>${n}</td><td class="v">${v}</td><td class="${c==="g"?"hl-g":""}">${g}</td><td class="${c==="y"?"hl-y":""}">${y}</td><td class="${c==="r"?"hl-r":""}">${r}</td></tr>`).join("")}</tbody></table></div></section>`}
 const band=(x,gTest,yTest)=>gTest(x)?"g":yTest(x)?"y":"r";
 const page=(main,side)=>`<div class="detail"><div class="col">${main}</div><div class="col">${side}</div></div>`;
@@ -415,7 +418,7 @@ V.colheita=R=>{const H=R.H,n=H[0];const lab={g:"FAVORÁVEL",y:"ATENÇÃO",r:"NÃ
  legend([["g","Verde: condição favorável para colheita"],["y","Amarelo: atenção, condições moderadas"],["r","Vermelho: não recomendado"]])+
  vtable([["Chuva no momento",fmt(n.P1,1)+" mm","0","traços","≥ 0,1",n.P1>=0.1?"r":n.P1>0?"y":"g"],["Chuva últimas 6 h",fmt(n.P6,1)+" mm","< 1","1–5","> 5",band(n.P6,x=>x<1,x=>x<=5)],["Chuva últimas 24 h",fmt(n.P24,1)+" mm","< 5","5–15","> 15",band(n.P24,x=>x<5,x=>x<=15)],["Molhamento do dossel",n.state,"seco","secando","molhado",n.MDE<20?"g":n.MDE<=60?"y":"r"],["Umidade relativa",n.UR+" %","≤ 75","75–85","> 85",band(n.UR,x=>x<=75,x=>x<=85)],["T − ponto de orvalho",fmt(n.dT)+" °C","> 4","2–4","< 2",band(n.dT,x=>x>4,x=>x>=2)],["Rajadas",n.g+" km/h","< 35","35–50","> 50",band(n.g,x=>x<35,x=>x<=50)],["Vento médio",n.v+" km/h","5–20","< 5 ou 20–30","> 30",band(n.v,x=>x>=5&&x<=20,x=>x<=30)],["Prob. chuva 2 h",fmt(n.pop2)+" %","< 20","20–50","> 50",pc],["Prob. chuva 6 h",fmt(n.pop6)+" %","< 30","30–60","> 60",band(n.pop6,x=>x<30,x=>x<=60)],["Horas secas à frente",n.secasFut+" h","≥ 6","3–6","< 3",band(n.secasFut,x=>x>=6,x=>x>=3)],["Temporal",n.temporal,"baixo","moderado","alto",{baixo:"g",moderado:"y",alto:"r"}[n.temporal]]])+
  racional(["Previsão de chuva e chuva recente (janelas de 6 h e 24 h).","Molhamento do dossel estimado (motor comum de molhamento).","Umidade relativa e ponto de orvalho.","Potencial de secagem (IPSA).","Vento e rajadas; temporal pela condição do tempo."],"indicar os melhores horários climáticos para operações de colheita.")+
- notes([["n","À noite (19h–05h), umidade acima de 85% bloqueia a colheita, conforme a 2ª rodada."],["n","Orvalho pela regra da resposta 15, mantida pelo Floss na 2ª rodada: com temperatura em graus inteiros ele quase não aparece; acompanhar no uso real."],["n","Exibimos 7 dias; o slide mostra só as próximas 24 h."]]))};
+ notes([["n","À noite (19h–05h), umidade acima de 85% bloqueia a colheita."],["n","Molhamento do dossel: hora molhada quando há chuva detectável, orvalho estimado ou umidade relativa de 90% ou mais, cada hora contada uma única vez e preservada a duração contínua, inclusive a secagem após a chuva."],["n","Exibimos 7 dias; o slide mostra só as próximas 24 h."]]))};
 
 V.semeadura=R=>{if(!S.crop)return needCrop();const H=R.H,n=H[0],L=CROPS[S.crop];const lab={g:"BOA OPORTUNIDADE",y:"ATENÇÃO",r:"NÃO FAVORÁVEL"}[n.sem];
  const b=longest(H.slice(0,72).filter(r=>{const h=+r.t.slice(11,13);return h>=6&&h<=22}),r=>r.sem==="g",4);
@@ -426,9 +429,9 @@ V.semeadura=R=>{if(!S.crop)return needCrop();const H=R.H,n=H[0],L=CROPS[S.crop];
  <div class="foot">${kpi("Dias secos anteriores",ds+(ds===1?" dia":" dias"),ds>=2&&ds<=5?"Potencialmente bom":ds<=1?"Atenção ao solo úmido":"Atenção a ressecamento")}${kpi("Temperatura favorável",`${L.g[0]}–${L.g[1]} °C`,`${L.nome}, solo a 6 cm`)}${kpi("Risco de excesso",ex[0],"Próximas 72 h",CLS[ex[1]])}</div>
  ${week(H,"sem",hs=>hs.filter(r=>{const h=+r.t.slice(11,13);return h>=6&&h<=22&&r.sem==="g"}).length+" h verdes")}`,
  legend([["g","Verde: oportunidade climática favorável"],["y","Amarelo: atenção, condições moderadas"],["r","Vermelho: desfavorável"]])+
- vtable([["Índice de umidade do solo 0–9 cm (escala do local)",fmt(n.u)+" %","40–75","25–40 ou 75–90","< 25 ou > 90",band(n.u,x=>x>=40&&x<=75,x=>x>=25&&x<=90)],["Chuva últimas 24 h",fmt(n.P24,1)+" mm","0–10","10–25","> 25",band(n.P24,x=>x<=10,x=>x<=25)],["Chuva últimas 72 h",fmt(n.P72,1)+" mm","0–25","25–50","> 50",band(n.P72,x=>x<=25,x=>x<=50)],[`Temperatura do solo – ${L.nome.toLowerCase()}`,fmt(n.Ts,1)+" °C",`${L.g[0]}–${L.g[1]}`,`${L.a[0]}–${L.g[0]} ou ${L.g[1]}–${L.a[1]}`,`< ${L.a[0]} ou > ${L.a[1]}`,n.solo],["Chuva prevista 0–24 h",fmt(n.f24,1)+" mm","5–20*","2–5 ou 20–35","> 35",band(n.f24,x=>x>=5&&x<=20,x=>x<=35)],["Chuva acumulada 72 h",fmt(n.f72,1)+" mm","≤ 30","30–50","> 50",band(n.f72,x=>x<=30,x=>x<=50)],["Intensidade máx. 24 h",fmt(n.imax,1)+" mm/h","< 10","10–25","> 25",band(n.imax,x=>x<10,x=>x<=25)],["Temporal",n.temporal,"baixo","moderado","alto",{baixo:"g",moderado:"y",alto:"r"}[n.temporal]]])+
+ vtable([["Umidade do solo 0–9 cm (percentil do local)",fmt(n.u)+" %","P25–P75","P10–P25 ou P75–P90","< P10 ou ≥ P90",band(n.u,x=>x>=25&&x<75,x=>x>=10&&x<90)],["Chuva últimas 24 h",fmt(n.P24,1)+" mm","0–10","10–25","> 25",band(n.P24,x=>x<=10,x=>x<=25)],["Chuva últimas 72 h",fmt(n.P72,1)+" mm","0–25","25–50","> 50",band(n.P72,x=>x<=25,x=>x<=50)],[`Temperatura do solo – ${L.nome.toLowerCase()}`,fmt(n.Ts,1)+" °C",`${L.g[0]}–${L.g[1]}`,`${L.a[0]}–${L.g[0]} ou ${L.g[1]}–${L.a[1]}`,`< ${L.a[0]} ou > ${L.a[1]}`,n.solo],["Chuva prevista 0–24 h",fmt(n.f24,1)+" mm","5–20*","2–5 ou 20–35","> 35",band(n.f24,x=>x>=5&&x<=20,x=>x<=35)],["Chuva acumulada 72 h",fmt(n.f72,1)+" mm","≤ 30","30–50","> 50",band(n.f72,x=>x<=30,x=>x<=50)],["Intensidade máx. 24 h",fmt(n.imax,1)+" mm/h","< 10","10–25","> 25",band(n.imax,x=>x<10,x=>x<=25)],["Temporal",n.temporal,"baixo","moderado","alto",{baixo:"g",moderado:"y",alto:"r"}[n.temporal]]])+
  racional(["Índice de umidade do solo na escala do próprio local (0% = mais seco do ano, 100% = mais úmido).","Chuva acumulada recente e sequência de dias secos.","Evapotranspiração estimada (ET0).","Temperatura do solo a 6 cm por cultura.","Chuva prevista para 24 h e 72 h, intensidade e temporal."],"transformar a previsão climática em janela prática para semeadura.")+
- notes([["n","Índice de umidade do solo na escala do local (0% = mais seco do ano, 100% = mais úmido), com os limites da p. 3; aceito pelo Floss na 2ª rodada, para acompanhar no uso real."],["n","Solo frio: bloqueia só quando a temperatura do solo, de dia, fica abaixo do limite crítico (18 °C soja, 12 °C milho), conforme a 2ª rodada."],["n","Exibimos 7 dias; o slide mostra 3."]]))};
+ notes([["n","Umidade do solo na escala do local (0% = mais seco do ano, 100% = mais úmido), em cinco classes: abaixo de P10 muito seco, P10 a P25 seco, P25 a P75 intermediário, P75 a P90 úmido, P90 ou mais muito úmido. O percentil indica posição no histórico do ponto, não água disponível. Semear sem ressalva na classe intermediária; atenção em seco e úmido; alerta em muito seco e muito úmido."],["n","Temperatura do solo na profundidade de semeadura, com a mínima das próximas 48 h: milho abaixo de 10 °C vermelho, 10 a 15 °C risco elevado, 15 a 20 °C amarelo, 20 a 30 °C favorável (25 a 30 °C ideal), acima de 40 °C vermelho; soja mantém 20 a 30 °C. Os 15 °C são margem operacional, não mínimo fisiológico."],["n","Exibimos 7 dias; o slide mostra 3."]]))};
 
 V.secagem=R=>{const H=R.H,n=H[0];const cl=x=>x<40?["MUITO BAIXA","r"]:x<55?["BAIXA","r"]:x<70?["MODERADA","y"]:x<85?["ALTA","g"]:["MUITO ALTA","g"];const c=cl(n.IPSA);
  const d0=H[0].t.slice(0,10);const per=(a,b)=>{const s=H.filter(r=>r.t.slice(0,10)===d0&&+r.t.slice(11,13)>=a&&+r.t.slice(11,13)<=b);return s.length?cl(s.reduce((p,q)=>p+q.IPSA,0)/s.length)[0].toLowerCase():"—"};
@@ -452,6 +455,10 @@ V.operacoes=R=>{const H=R.H,n=H[0];const J=r=>{const h=+r.t.slice(11,13);return 
  const mj=longest(H.slice(0,72).filter(J),r=>r.og==="g",3);const mot={};H.slice(0,24).filter(J).forEach(r=>{if(r.og!=="g"&&r.motivo)mot[r.motivo]=(mot[r.motivo]||0)+1});
  const top=Object.entries(mot).sort((x,y)=>y[1]-x[1])[0];const lab={g:"DISPONÍVEL",y:"ATENÇÃO",r:"INDISPONÍVEL"}[n.og];
  const fh=x=>`${x} h`;
+ const cf=n.hUtil==null?["menor","Sem chuva útil nas próximas 120 h; o horizonte de 4 a 7 dias tem menor confiança","y"]
+  :n.hUtil<=72?["alta","A chuva que define a nota está dentro de 72 h","g"]
+  :n.hUtil<=96?["média","A chuva que define a nota está no 4º dia","y"]
+  :["menor","A chuva que define a nota está do 5º ao 7º dia, faixa de menor confiança da previsão","r"];
  return page(`<div class="hero">${hero("Condição atual",lab,n.og,n.ogBl.join(", "))}${kpi("Próximas 24 h",fh(a.og),`Disponibilidade ${ido(a)}% (${cls(ido(a))[0]})`,CLS[cls(ido(a))[1]])}${kpi("Próximas 72 h",fh(b.og),`Disponibilidade ${ido(b)}% (${cls(ido(b))[0]})`,CLS[cls(ido(b))[1]])}</div>
  <section class="panel"><h3>Horas por operação <span class="loc">(jornada 06h–22h)</span></h3><div class="ops">
  <div><span>Pulverização</span><b class="num">${fh(a.pulv)} · ${fh(b.pulv)} em 72 h</b></div>
@@ -459,12 +466,13 @@ V.operacoes=R=>{const H=R.H,n=H[0];const J=r=>{const h=+r.t.slice(11,13);return 
  <div><span>Colheita</span><b class="num">${fh(a.col)} · ${fh(b.col)} em 72 h</b></div>
  <div><span>Adubação <small class="loc">(ureia em cobertura)</small></span><b class="num">${fh(a.adub)} · ${fh(b.adub)} em 72 h</b></div>
  <div><span><b>Operações gerais</b></span><b class="num">${fh(a.og)} · ${fh(b.og)} em 72 h</b></div></div></section>
+ <section class="panel"><h3>Adubação <span class="loc">(ureia em cobertura)</span></h3><div class="foot">${kpi("Chuva útil acumulada",fmt(n.cUtil,1)+" mm","0 a 120 h · pesos 1,0 · 0,5 · 0,25")}${kpi("Primeira chuva útil",n.hUtil==null?"não prevista":`em ${n.hUtil} h`,n.hUtil==null?"Nenhuma nas próximas 120 h":dayShort(H[Math.min(H.length-1,n.hUtil)].t))}${kpi("Confiança da previsão",cf[0],cf[1],CLS[cf[2]])}</div></section>
  <div class="foot">${kpi("Melhor janela geral",mj?span(mj):"Sem janela","Próximas 72 h, mínimo 3 h","c-g")}${kpi("Maior restrição",top?top[0]:"nenhuma",top?`${top[1]} h perdidas em 24 h · maior bloco ${span(longest(H.slice(0,24).filter(J),r=>r.og!=="g"&&r.motivo===top[0]))}`:"")}${kpi("Atualização",S.data.when.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}),"Ao abrir a tela")}</div>
  ${week(H,"og",hs=>hs.filter(r=>J(r)&&r.og==="g").length+" h disponíveis")}`,
  legend([["g","Verde: boa disponibilidade operacional"],["y","Amarelo: disponibilidade moderada"],["r","Vermelho: poucas horas úteis"]])+
  vtable([["Chuva / prob. 2 h",`${fmt(n.P1,1)} mm · ${fmt(n.pop2)} %`,"0 · < 20","20–50 %","≥ 0,1 mm ou > 50 %",n.P1>=0.1||n.pop2>50?"r":n.pop2>=20?"y":"g"],["Trafegabilidade climática",["baixa","média","alta"][n.traf],"alta","média","baixa",["r","y","g"][n.traf]],["Vento",n.v+" km/h","< 20","20–30","> 30",band(n.v,x=>x<20,x=>x<=30)],["Rajadas",n.g+" km/h","< 35","35–50","> 50",band(n.g,x=>x<35,x=>x<=50)],["Visibilidade",fmt(n.vis,1)+" km","≥ 5","1–5","< 1",band(n.vis,x=>x>=5,x=>x>=1)],["Temporal",n.temporal,"baixo","moderado","alto",{baixo:"g",moderado:"y",alto:"r"}[n.temporal]]])+
- racional(["Operações gerais (IOG) = 35% ausência de chuva + 30% trafegabilidade + 15% vento/rajadas + 10% visibilidade + 10% temporal.","Pulverização: regra verde em produção (temperatura, umidade ≥ 2,4 × T, mais de 4 h até chuva), bloqueada com trafegabilidade baixa.","Semeadura, colheita e adubação: índices próprios."],"consolidar em horas úteis o tempo operacional disponível.")+
- notes([["n","Adubação calculada para ureia em cobertura. Chuva posterior abaixo de 2 mm só é atenção com temperatura acima de 30 °C (2ª rodada); abaixo disso não penaliza."],["n","Pulverização: regra verde em produção, bloqueada quando a trafegabilidade está baixa (2ª rodada)."],["p","Trafegabilidade usa o índice de umidade do solo na escala do local, aceito pelo Floss na 2ª rodada."]]))};
+ racional(["Operações gerais (IOG) = 35% ausência de chuva + 30% trafegabilidade + 15% vento/rajadas + 10% visibilidade + 10% temporal.","Pulverização: hora útil com temperatura de 20 a 30 °C, umidade de 55% ou mais, vento de 6 a 11 km/h a 10 m, rajada até 12 km/h, Delta T de 2 a 8 °C e mais de 4 h até a chuva.","Semeadura, colheita e adubação: índices próprios."],"consolidar em horas úteis o tempo operacional disponível.")+
+ notes([["n","Adubação para ureia em cobertura: a chuva útil entra em escala contínua de 0 a 20 mm, sem degrau em 2 mm, somando a janela de 0 a 24 h com peso 1,0, de 24 a 48 h com 0,5 e de 48 a 120 h com 0,25."],["p","Temperatura da ureia: penalização gradual, sem degrau aos 30 °C, da temperatura do solo quando disponível (fator 1,0 até 20 °C caindo até 0,6 aos 35 °C). Pesos da janela e fator de temperatura são valores iniciais a calibrar."],["n","Trafegabilidade: umidade do solo de P90 ou mais gera alerta, não bloqueio isolado; de P75 a P90 há atenção quando houve chuva recente. A pulverização não é mais bloqueada pela trafegabilidade."]]))};
 
 V.radiacao=R=>{const H=R.H,n=H[0],d0=H[0].t.slice(0,10);const tot=R.dR[d0],cm=R.climDia[d0];
  const lab=n.IRSD==null?["SOL ABAIXO DO HORIZONTE","n"]:n.IRSD>=85?["MUITO ALTA","g"]:n.IRSD>=70?["ALTA","g"]:n.IRSD>=50?["MODERADA","y"]:n.IRSD>=30?["BAIXA","r"]:["MUITO BAIXA","r"];
@@ -490,7 +498,7 @@ V.solo=R=>{if(!S.crop)return needCrop();const H=R.H,n=H[0],L=CROPS[S.crop];const
  racional(["Temperatura do solo a 6 cm de modelo meteorológico.","Faixas por cultura (resposta 26)."],"referência prática de temperatura do solo para semeadura e emergência.")+
  notes([["n","O dado disponível é a 6 cm (o slide indica 5 cm)."]]))};
 
-V.orvalho=R=>{const H=R.H,n=H[0];const cl=x=>x>=86?["MUITO PROVÁVEL","b"]:x>=71?["PROVÁVEL","b"]:x>=51?["ALTA PROBABILIDADE","y"]:x>=31?["ATENÇÃO","y"]:["BAIXA CHANCE","g"];
+V.orvalho=R=>{const H=R.H,n=H[0];const cl=x=>x>=86?["MUITO PROVÁVEL","b"]:x>=71?["PROVÁVEL","b"]:x>=51?["MODERADA","y"]:x>=31?["ATENÇÃO","y"]:["BAIXA CHANCE","g"];
  const nx=H.slice(0,18);const mx=nx.reduce((a,r)=>r.IFO>a.IFO?r:a,nx[0]);const ini=nx.find(r=>r.state==="orvalho");const sec=ini?H.slice(H.indexOf(ini)).find(r=>r.state==="seco"):null;
  const agora=n.P1>=0.1?["CHUVA AGORA","y"]:cl(n.IFO);const fut=mx.IFO>=71&&!ini?"possível, sem horário de início":cl(mx.IFO)[0].toLowerCase();
  return page(`<div class="hero">${hero("Agora",agora[0],agora[1],`IFO ${fmt(n.IFO)} · próximas 18 h: ${fut} (IFO ${fmt(mx.IFO)})`)}${kpi("Ponto de orvalho atual",n.Td+" °C")}${kpi("Temperatura do ar",n.T+" °C",`Umidade ${n.UR} %`)}</div>
@@ -500,7 +508,7 @@ V.orvalho=R=>{const H=R.H,n=H[0];const cl=x=>x>=86?["MUITO PROVÁVEL","b"]:x>=71
  legend([["g","Verde: baixa chance de orvalho"],["y","Amarelo: atenção"],["b","Azul: IFO 71 ou mais (provável só com a regra de início)"]])+
  vtable([["T − Td",fmt(n.dT)+" °C","> 4","2–4","≤ 2",band(n.dT,x=>x>4,x=>x>2)],["T dossel − Td",fmt(n.dd,1)+" °C","> 3","1–3","≤ 1",band(n.dd,x=>x>3,x=>x>1)],["Umidade relativa",n.UR+" %","< 80","80–90","> 90",band(n.UR,x=>x<80,x=>x<=90)],["Nebulosidade total",n.nb+" %","> 70","30–70","< 30",band(n.nb,x=>x>70,x=>x>=30)],["Vento",n.v+" km/h","> 12","6–12","< 6",band(n.v,x=>x>12,x=>x>=6)],["Visibilidade",fmt(n.vis,1)+" km","≥ 5","1–5","< 1",band(n.vis,x=>x>=5,x=>x>=1)]])+
  racional(["IFO: 35% T dossel − Td, 15% umidade, 15% resfriamento noturno, 10% nebulosidade, 10% vento, 5% T − Td, 5% nuvens baixas, 5% névoa ou nevoeiro.","Temperatura do dossel estimada à noite pela resposta 19."],"indicar o risco e o horário provável de formação de orvalho.")+
- notes([["n","Regra mantida pelo Floss na 2ª rodada. A previsão vem em graus inteiros: o resfriamento de uma hora para outra alterna entre 0 e 1 °C, e o IFO oscila cerca de 15 pontos entre horas seguidas. Por isso ele raramente fica 2 h seguidas em 71 ou mais com o dossel a 0,5 °C do ponto de orvalho. Em 7 noites de Passo Fundo, Sorriso e Londrina, houve 1 início de orvalho"],["n","Na escala da p. 20, 'alta probabilidade' (51–70) fica abaixo de 'provável' (71–85); o nome pode confundir o produtor."]]))};
+ notes([["n","A detecção de orvalho não depende mais de 0,5 °C entre dossel e ponto de orvalho nem de duas horas seguidas: usa a resolução do dado (1 °C) e entra no motor de molhamento junto com chuva e umidade de 90% ou mais."],["n","A faixa de 51 a 70 passou a se chamar 'moderada', abaixo de 'provável' (71 a 85)."]]))};
 
 V.mofo=R=>{const m=R.mofo,H=R.H;const cl=x=>x<=30?["BAIXA","g"]:x<=50?["MODERADA","y"]:x<=70?["ALTA","r"]:["MUITO ALTA","r"];const c=cl(m.IFMB);
  return page(`<div class="hero">${hero("Favorabilidade atual",c[0],c[1],`IFMB ${fmt(m.IFMB)} · apotécios ${fmt(m.IA)} · infecção ${fmt(m.II)} · persistência ${fmt(m.IP)}`)}${kpi("Período crítico","Próximas 48 h",`Molhamento previsto: ${m.molh48} h`)}${kpi(m.IA>=50?"Persistência favorável":"Ambiente úmido",m.pers+" h",m.IA>=50?"Maior sequência nas próximas 72 h":"Maior sequência em 72 h; apotécios abaixo de 50")}</div>
@@ -509,7 +517,7 @@ V.mofo=R=>{const m=R.mofo,H=R.H;const cl=x=>x<=30?["BAIXA","g"]:x<=50?["MODERADA
  legend([["g","Verde: baixa favorabilidade"],["y","Amarelo: moderada"],["r","Vermelho: alta favorabilidade"]])+
  vtable([["Temperatura do solo (6 cm)",fmt(m.Ts,1)+" °C","< 8","8–12","> 20–25",m.Ts>20&&m.Ts<=25?"r":m.Ts<8?"g":"y"],["Índice de umidade do solo (escala do local)",fmt(m.u)+" %","< 50","50–85","> 85",band(m.u,x=>x<50,x=>x<=85)],["Dias de solo úmido seguidos",m.soloRun,"< 3","3–10","> 10",band(m.soloRun,x=>x<3,x=>x<=10)],["Chuva últimos 7 dias",fmt(m.rain7)+" mm","< 10","10–50","> 50",band(m.rain7,x=>x<10,x=>x<=50)],["Molhamento foliar (48 h)",m.molh48+" h","< 6","6–24","> 24",band(m.molh48,x=>x<6,x=>x<=24)],["Horas UR ≥ 86% (24 h)",m.ur86+" h","< 4","4–12","> 12",band(m.ur86,x=>x<4,x=>x<=12)],["T − Td noturno",fmt(m.dTn,1)+" °C","> 5","1–5","< 1",band(m.dTn,x=>x>5,x=>x>=1)],["Chuva prevista 72 h",fmt(m.ch72)+" mm","< 5","5–30","> 30",band(m.ch72,x=>x<5,x=>x<=30)]])+
  racional(["IFMB = 40% apotécios (solo) + 45% infecção (48 h) + 15% persistência (72 h).","Molhamento pelo motor comum; dias úmidos pela chuva e pelo molhamento."],"indicar a pressão climática para mofo-branco em culturas suscetíveis.")+
- notes([["n","Índice de umidade do solo na escala do local, com os limites de 80% e 85% (aceito na 2ª rodada)."],["n","Com orvalho quase nunca detectado (regra mantida na 2ª rodada), o molhamento cai: em Passo Fundo, 12 h contra 23 h em 48 h pela regra atual da ferrugem, e a classe desce de muito alta (77) para alta (67)."],["n","Os 7 dias mostram as horas com ambiente propício (resposta 54); a nota principal fica no horizonte de 48–72 h definido no slide."]]))};
+ notes([["n","Umidade do solo na escala do local; os pesos do índice de apotécios seguem a definição do Floss e não foram alterados."],["n","O molhamento usa o motor comum: chuva, orvalho estimado ou umidade de 90% ou mais."],["n","Os 7 dias mostram as horas com ambiente propício (resposta 54); a nota principal fica no horizonte de 48–72 h definido no slide."]]))};
 
 V.manchas=R=>{const H=R.H,M=R.man;const cl=x=>x<=30?["BAIXA","g"]:x<=60?["MODERADA","y"]:["ALTA","r"];const n=H[0];const a=cl(n.IFM),b1=M.blk(0,24),b2=M.blk(24,72);
  const jan=M.jan?span({a:H[M.jan.i],z:H[M.jan.j-1]}):"Sem alerta elevado em 72 h";
@@ -555,7 +563,6 @@ function computeProd(D){
  all.forEach((r,i)=>{const nx=n=>all.slice(i+1,i+1+n);
   r.dT=r.T!=null&&r.UR!=null?r.T-stullTw(r.T,r.UR):null;r.vpd=r.T!=null&&r.UR!=null?0.6108*Math.exp(17.27*r.T/(r.T+237.3))*(1-Math.max(0,Math.min(100,r.UR))/100):null;
   r.stab=r.v==null||r.day==null?null:(r.day?pg(r.v/3.6,true,clearGhi(lat,lon,r.utc)*(1-0.75*Math.pow(Math.max(0,Math.min(1,(r.nb||0)/100)),3.4))):(r.nb==null?null:pg(r.v/3.6,false,r.nb)));
-  r.inv=(r.T==null||r.v==null||r.nb==null||r.day==null||r.Td==null)?null:(r.t80!=null&&r.t80>r.T?"presente":(!r.day&&r.v<2&&r.nb<30&&r.T-r.Td<=2?"provavel":"ausente"));
   r.gr=r.gu!=null&&r.v!=null&&r.v>0?r.gu/r.v:null;
   const pv=all[i-1];r.dv=pv&&pv.dir!=null&&r.dir!=null?Math.abs(((r.dir-pv.dir+180)%360+360)%360-180):null;
   r.ratio=r.T!=null&&r.UR!=null&&r.T>0?r.UR/r.T:null;
@@ -567,8 +574,16 @@ function computeProd(D){
   const st=[];for(let j=i;j<Math.min(all.length,i+12);j++){st.push(all[j]);if(relevant(all[j]))break}
   const ms=[...new Set(st.flatMap(x=>Object.keys(x.pm)))];let vo=0,dr=0;ms.forEach(m=>{const a=st.map(x=>x.pm[m]);if(a.some(x=>x==null))return;vo++;if(a.every(x=>x<0.2))dr++});r.conf=vo?Math.round(1000*dr/vo)/10:null;
   r.obs=i===cur&&D.obs&&D.obs.precip1Hour!=null?D.obs.precip1Hour:null});
+ // inversão de superfície: triagem por indicadores (vento, amplitude diária, Delta T), não por 2 m x 80 m
+ const _amp={};all.forEach(r=>{if(r.T==null)return;const d=r.t.slice(0,10);const q=_amp[d]=_amp[d]||{mn:r.T,mx:r.T};q.mn=Math.min(q.mn,r.T);q.mx=Math.max(q.mx,r.T)});
+ const _jan=new Array(all.length).fill(false);
+ all.forEach((r,i)=>{if(r.day===false)for(let k=Math.max(0,i-2);k<=Math.min(all.length-1,i+2);k++)_jan[k]=true});
+ all.forEach((r,i)=>{const a=_amp[r.t.slice(0,10)];const amp=a?a.mx-a.mn:null;r.invAmp=amp;
+  const sig=[];if(r.v!=null&&r.v<11)sig.push("vento abaixo de 11 km/h");if(amp!=null&&amp>5)sig.push("amplitude diária acima de 5 °C");if(r.dT!=null&&r.dT<2)sig.push("Delta T abaixo de 2 °C");
+  r.invSig=sig;r.invJan=_jan[i];
+  r.inv=(r.T==null||r.v==null||r.day==null)?null:(sig.length?(_jan[i]?"risco provável":"indeterminada"):"sem sinais")});
  const rows=all.slice(start);
- const derSafe=r=>!((r.v!=null&&r.v<2)||(r.v!=null&&r.v>10)||(r.gu!=null&&r.gu>18)||r.inv==="presente"||(r.T!=null&&r.T>32)||(r.UR!=null&&r.UR<50)||(r.dv!=null&&r.dv>60));
+ const derSafe=r=>!((r.v!=null&&r.v<2)||(r.v!=null&&r.v>10)||(r.gu!=null&&r.gu>18)||r.inv==="risco provável"||(r.T!=null&&r.T>32)||(r.UR!=null&&r.UR<55)||(r.dv!=null&&r.dv>60));
  let run=0;for(let k=rows.length-1;k>=0;k--){run=derSafe(rows[k])?run+1:0;rows[k].safe=run}
  const at=rows.findIndex(r=>r.t>=nowL);
  const res={rows:rows.slice(0,at+168),at,all,cur};
@@ -577,25 +592,28 @@ function computeProd(D){
  return res}
 
 const PTABLES={
- pulverizacao:{nome:"Janela de pulverização",score:"share",ruler:[[100,"verde","FAVORÁVEL"],[0.1,"amarelo","ATENÇÃO"],[0,"vermelho","NÃO RECOMENDADO"]],blk:[],crit:[
-  ["temperatura","Temperatura",1,"15-35 °C","35-40 °C","<15 ou >40 °C",r=>r.T,nb([[15,35]],[[35,40]]),"°C",1],
-  ["umidade","Umidade relativa",1,"≥2,4 × T","2,0-2,3 × T","<2,0 × T",r=>r.ratio,nb([[2.4,null]],[[2.0,2.4,true,false]]),"× T",1],
+ pulverizacao:{nome:"Janela de pulverização",score:"share",ruler:[[100,"verde","FAVORÁVEL"],[0.1,"amarelo","ATENÇÃO"],[0,"vermelho","NÃO RECOMENDADO"]],
+  blk:[["Vento fora de 6 a 19 km/h (Beaufort 0-1 ou 4 ou mais)",r=>r.v!=null&&(r.v<6||r.v>19)],["Rajada acima de 18 km/h",r=>r.gu!=null&&r.gu>18],["Inversão térmica com risco provável",r=>r.inv==="risco provável"],["Delta T acima de 10 °C",r=>r.dT!=null&&r.dT>10],["Temperatura fora de 15 a 32 °C",r=>r.T!=null&&(r.T<15||r.T>32)],["Umidade relativa abaixo de 55 %",r=>r.UR!=null&&r.UR<55],["Chuva em menos de 1 h",r=>r.h2r!=null&&r.h2r<1]],crit:[
+  ["temperatura","Temperatura",1,"20-30 °C","15-20 ou 30-32 °C","<15 ou >32 °C",r=>r.T,nb([[20,30]],[[15,20,true,false],[30,32,false,true]]),"°C",1],
+  ["umidade","Umidade relativa",1,"≥55 %","—","<55 %",r=>r.UR,nb([[55,null]],[]),"%",0],
+  ["fator_ur","Umidade × temperatura",1,"≥2,4 × T","2,0-2,3 × T","<2,0 × T",r=>r.ratio,nb([[2.4,null]],[[2.0,2.4,true,false]]),"× T",1],
   ["janela_sem_chuva","Janela sem chuva",1,">4 h","1-4 h","<1 h",r=>r.h2r,nb([[4,null,false]],[[1,4]]),"h",0],
-  ["vento","Vento médio",0,"3,2-6,5 km/h","6,5-9,5 km/h","<3,2 ou >9,5 km/h",r=>r.v,nb([[3.2,6.5]],[[6.5,9.5]]),"km/h",1],
-  ["rajada","Rajadas",0,"≤12 km/h","12-18 km/h",">18 km/h",r=>r.gu,nb([[null,12]],[[12,18]]),"km/h",1],
-  ["delta_t","Delta T",0,"2-8 °C","8-10 °C","<2 ou >10 °C",r=>r.dT,nb([[2,8]],[[8,10]]),"°C",1],
+  ["vento","Vento médio (10 m)",1,"6-11 km/h","12-19 km/h","<6 ou >19 km/h",r=>r.v,nb([[6,11]],[[12,19]]),"km/h",1],
+  ["rajada","Rajadas",1,"≤12 km/h","12-18 km/h",">18 km/h",r=>r.gu,nb([[null,12]],[[12,18]]),"km/h",1],
+  ["delta_t","Delta T",1,"2-8 °C","8-10 °C","<2 ou >10 °C",r=>r.dT,nb([[2,8]],[[8,10]]),"°C",1],
+  ["inversao","Inversão de superfície",1,"sem sinais","indeterminada","risco provável",r=>r.inv,cb(["sem sinais"],["indeterminada"]),"",0],
   ["vpd","VPD",0,"0,5-1,5 kPa","0,3-0,5 ou 1,5-2,0 kPa","<0,3 ou >2,0 kPa",r=>r.vpd,nb([[0.5,1.5]],[[0.3,0.5],[1.5,2.0]]),"kPa",2],
   ["chuva_1h","Chuva próxima 1 h (prob.)",0,"<20 %","20-50 %",">50 %",r=>r.p1,nb([[null,20,true,false]],[[20,50]]),"%",0],
   ["estabilidade","Estabilidade atmosférica",0,"C-D","B / E","A / F",r=>r.stab,cb(["C","D"],["B","E"]),"",0]]},
  deriva:{nome:"Risco de deriva",ruler:[[85,"verde","BAIXO"],[70,"amarelo","ATENÇÃO"],[0,"vermelho","ALTO"]],
-  blk:[["Vento abaixo de 2 km/h",r=>r.v!=null&&r.v<2],["Vento acima de 10 km/h",r=>r.v!=null&&r.v>10],["Rajada acima de 18 km/h",r=>r.gu!=null&&r.gu>18],["Inversão térmica presente",r=>r.inv==="presente"],["Temperatura acima de 32 °C ou umidade abaixo de 50 %",r=>(r.T!=null&&r.T>32)||(r.UR!=null&&r.UR<50)],["Variação da direção acima de 60°",r=>r.dv!=null&&r.dv>60]],
-  crit:[["vento","Vento médio",3,"3-7 km/h","2-<3 ou >7-10 km/h","<2 ou >10 km/h",r=>r.v,nb([[3,7]],[[2,3,true,false],[7,10,false,true]]),"km/h",1],
+  blk:[["Vento abaixo de 6 km/h (Beaufort 0 ou 1)",r=>r.v!=null&&r.v<6],["Vento acima de 19 km/h (Beaufort 4 ou mais)",r=>r.v!=null&&r.v>19],["Rajada acima de 18 km/h",r=>r.gu!=null&&r.gu>18],["Inversão térmica com risco provável",r=>r.inv==="risco provável"],["Temperatura acima de 32 °C ou umidade abaixo de 55 %",r=>(r.T!=null&&r.T>32)||(r.UR!=null&&r.UR<55)],["Variação da direção acima de 60°",r=>r.dv!=null&&r.dv>60]],
+  crit:[["vento","Vento médio (10 m)",3,"6-11 km/h","12-19 km/h","<6 ou >19 km/h",r=>r.v,nb([[6,11]],[[12,19]]),"km/h",1],
   ["rajada","Rajadas",2,"≤12 km/h",">12-18 km/h",">18 km/h",r=>r.gu,nb([[null,12]],[[12,18,false,true]]),"km/h",1],
   ["fator_rajada","Fator de rajada",1,"≤1,5",">1,5-2,0",">2,0",r=>r.gr,nb([[null,1.5]],[[1.5,2,false,true]]),"",2],
   ["variacao_direcao","Variação da direção",1,"≤30°",">30-60°",">60°",r=>r.dv,nb([[null,30]],[[30,60,false,true]]),"°",0],
   ["temperatura","Temperatura",1,"18-28 °C","28-32 °C",">32 °C",r=>r.T,nb([[null,28]],[[28,32,false,true]]),"°C",1],
-  ["umidade","Umidade relativa",1,"≥60 %","50-59 %","<50 %",r=>r.UR,nb([[60,null]],[[50,60,true,false]]),"%",0],
-  ["inversao","Inversão térmica",2,"ausente","provável","presente",r=>r.inv,cb(["ausente"],["provavel"]),"",0],
+  ["umidade","Umidade relativa",1,"≥60 %","55-59 %","<55 %",r=>r.UR,nb([[60,null]],[[55,60,true,false]]),"%",0],
+  ["inversao","Inversão de superfície",2,"sem sinais","indeterminada","risco provável",r=>r.inv,cb(["sem sinais"],["indeterminada"]),"",0],
   ["estabilidade","Estabilidade atmosférica",1,"C-D","B / E","A / F",r=>r.stab,cb(["C","D"],["B","E"]),"",0],
   ["janela_segura","Janela segura",1,"≥3 h","1-3 h","<1 h",r=>r.safe,nb([[3,null]],[[1,3]]),"h",0]]},
  chuva:{nome:"Janela livre de chuva",ruler:[[85,"verde","JANELA SECA"],[65,"amarelo","ATENÇÃO"],[0,"vermelho","CHUVA IMINENTE"]],
@@ -628,7 +646,7 @@ const pRuns=a=>{const out=[];let s=null;a.forEach((e,i)=>{if(e.color==="verde"){
 const pWin=(a,s,e)=>({a:a[s].r,z:a[e].r,n:e-s+1});
 function pBest(a,h=12){const w=h?a.slice(0,h):a;const r=pRuns(w);if(!r.length)return null;const b=r.reduce((x,y)=>(y[1]-y[0])>(x[1]-x[0])?y:x);return pWin(w,b[0],b[1])}
 function pNext(a){const w=a.slice(0,48);const r=pRuns(w);if(!r.length)return null;const after=r[0][0]===0?r[0][1]+1:0;const f=r.find(([s])=>s>=after);return f?pWin(w,f[0],f[1]):null}
-const pDur=n=>`${n}:00`;
+const pDur=n=>`${n} h`;
 const pRange=b=>b?`${hh(b.a.t)}–${hh(new Date(Date.parse(b.z.t+":00Z")+36e5).toISOString().slice(0,16))}`:"--";
 function pDom(cs){const p=cs.filter(Boolean);if(!p.length)return null;for(const c of["vermelho","amarelo","verde"])if(p.filter(x=>x===c).length*2>=p.length)return c;const o=p.sort((a,b)=>["vermelho","amarelo","verde"].indexOf(a)-["vermelho","amarelo","verde"].indexOf(b));return o[Math.floor(o.length/2)]}
 const pQual=(c,w)=>c==null?"":{verde:w[0],amarelo:w[1],vermelho:w[2]}[c];
@@ -657,13 +675,13 @@ function pScreen(id,P){const T=PTABLES[id],E=P[id],at=E.at,ev=E.ev,now=ev[at],fo
  legend([["g",`Verde: ${T.ruler[0][2].toLowerCase()}`],["y",`Amarelo: ${T.ruler[1][2].toLowerCase()}`],["r",`Vermelho: ${T.ruler[2][2].toLowerCase()}`]])+
  vtable(now.vars.map(x=>[x.l+(x.w?` <span class="loc">(peso ${x.w})</span>`:` <span class="loc">(só leitura)</span>`),pDisp(x),x.g,x.y,x.rd,pColor[x.c]||""]))+
  (T.blk.length?`<section class="panel side"><h3>Bloqueadores</h3><ul>${T.blk.map(b=>`<li class="${now.fired.includes(b[0])?"c-r":""}">${b[0]}${now.fired.includes(b[0])?" — acionado":""}</li>`).join("")}</ul></section>`:"")+
- notes([["n","Índice já em produção no AgriVox, com as mesmas regras do código atual. Aqui o cálculo usa a previsão hora a hora; complementam a temperatura a 80 m (inversão), a chuva de outros modelos (concordância) e as horas passadas."],...(id==="pulverizacao"?[["n","A cor da hora sai de três fatores (temperatura, umidade ≥ 2,4 × T e mais de 4 h até chuva): verde com os três, amarelo com um ou dois, vermelho com nenhum. As outras linhas são só leitura."]]:[])]))}
+ notes([["n","Índice já em produção no AgriVox, com as mesmas regras do código atual. Aqui o cálculo usa a previsão hora a hora; complementam a chuva de outros modelos (concordância) e as horas passadas."],...(id==="pulverizacao"?[["n","Verde exige todos os fatores de peso na faixa preferencial: temperatura 20 a 30 °C, umidade 55% ou mais e ao menos 2,4 × T, vento de 6 a 11 km/h, rajada até 12 km/h, Delta T de 2 a 8 °C, mais de 4 h até a chuva e nenhum sinal de inversão. Amarelo é condição operacional só depois de conferir a bula, o equipamento e as condições reais. Vermelho prevalece sobre a nota: vento, rajada, temperatura, umidade, Delta T ou inversão fora do limite impedem a recomendação."],["n","O vento vem a 10 m e é classificado pela escala Beaufort: 6 a 11 km/h corresponde a brisa leve (ideal) e 12 a 19 km/h a vento leve (evitar herbicidas)."],["n","Inversão de superfície em três estados, exatamente como definido: risco provável (indicador presente na janela do entardecer ao amanhecer) impede a recomendação; indeterminada gera alerta sem verde; sem sinais no modelo não significa inversão descartada. Os três sinais (vento abaixo de 11 km/h, amplitude diária acima de 5 °C, Delta T abaixo de 2 °C) valem isoladamente e em qualquer hora. Como a amplitude diária supera 5 °C em quase todos os dias nos locais testados, nenhuma hora fica sem sinal e o verde não ocorre. Ver o documento que acompanha esta versão."]]:[])]))}
 
 /* ferrugem (ferrugem.py) */
 const FT=[[10,0],[20,1],[26,1],[26.5,0.75],[27.5,0]],FM=[[6,.30],[8,.45],[10,.70],[12,1]];
 const pInterp=(x,v)=>x<=v[0][0]?v[0][1]:x>=v[v.length-1][0]?v[v.length-1][1]:(()=>{for(let i=1;i<v.length;i++)if(x<=v[i][0]){const[a,b]=v[i-1],[c,d]=v[i];return b+(d-b)*(x-a)/(c-a)}})();
 const fFT=t=>t<10||t>27.5?0:pInterp(t,FT),fFM=d=>d<6?0:pInterp(d,FM);
-const FBANDS=[[20,"Baixa","verde"],[40,"Baixa a moderada","verde"],[60,"Moderada","amarelo"],[80,"Alta","amarelo"],[100,"Muito alta","vermelho"]];
+const FBANDS=[[20,"Baixa","verde"],[40,"Baixa a moderada","verde"],[60,"Moderada","amarelo"],[80,"Alta","vermelho"],[100,"Muito alta","vermelho"]];
 const fBand=x=>FBANDS.find(b=>x<=b[0])||FBANDS[4];
 function pFerrugem(all,cur){const wet=r=>{if(r.T!=null&&r.Td!=null&&r.UR!=null)return(r.T-r.Td)<=2||r.UR>=90||(r.P||0)>0;if(r.P>0)return true;if(r.UR!=null&&r.UR>=90)return true;return false};
  const evs=[];let c=[];const flush=()=>{if(c.length){const ts=c.map(x=>x.T).filter(x=>x!=null);const m=ts.length?Math.round(10*ts.reduce((a,b)=>a+b,0)/ts.length)/10:null;
@@ -685,9 +703,9 @@ function pFerrugemScreen(P){const F=P.ferrugem;const cb2=x=>pColor[fBand(x)[2]];
  <div class="foot">${kpi("Janela crítica",F.crit?evTxt(F.crit):"Sem evento",F.crit?`IFI ${fmt(F.crit.ifi)} · ${fBand(F.crit.ifi)[1].toLowerCase()}`:"Próximas 72 h")}${kpi("Temperatura favorável","20–26 °C","Platô do fator de temperatura")}${kpi("Dias com evento favorável",F.pst.reduce((s,d)=>s+(d.ifi>=41?1:0),0)+" de 7","Últimos 7 dias")}</div>
  <section class="panel days"><h3>Próximos 7 dias <span>maior IFI do dia</span></h3>${F.fut.map((d,i)=>`<div class="dayrow"><span class="lab">${dayLabel(d.d,i)}</span><div class="cells ${i>=3?"dim":""}" style="grid-template-columns:1fr"><i class="${cb2(d.ifi)}" title="IFI ${fmt(d.ifi)}"></i></div><span class="sum">${fBand(d.ifi)[1].toLowerCase()} · ${d.fav} h fav.</span></div>`).join("")}<div class="foot-note">Dias 4 a 7: previsão de médio prazo, menor confiança.</div></section>
  <section class="panel days"><h3>Últimos 7 dias</h3>${F.pst.map(d=>`<div class="dayrow"><span class="lab">${dayLabel(d.d,9)}</span><div class="cells" style="grid-template-columns:1fr"><i class="${cb2(d.ifi)}"></i></div><span class="sum">${d.wet} h molhadas · IFI ${fmt(d.ifi)}</span></div>`).join("")}</section>`,
- legend([["g","Verde: baixa ou baixa a moderada (IFI até 40)"],["y","Amarelo: moderada ou alta (41–80)"],["r","Vermelho: muito alta (81–100)"]])+
- racional(["IFI = fator de temperatura × fator de molhamento × 100, por evento de horas molhadas seguidas.","Hora molhada (regra em produção): T − Td ≤ 2 °C, umidade ≥ 90 % ou chuva > 0.","Fator de temperatura: 0 a 10 °C, 1 de 20 a 26 °C, 0 a partir de 27,5 °C. Fator de molhamento: 0 abaixo de 6 h, 1 a partir de 12 h.","Fontes: Yorinori et al. (Embrapa Soja); o índice considera só o clima, não o inóculo."],"indicar a favorabilidade climática à ferrugem-asiática da soja.")+
- notes([["n","Índice já em produção no AgriVox, com a regra de molhamento atual; usa a previsão hora a hora e os dados dos 7 dias passados. Pela decisão da 2ª rodada, ele vai passar a usar o mesmo motor de molhamento dos novos índices; as faixas precisarão ser revalidadas."]]))}
+ legend([["g","Verde: baixa ou baixa a moderada (IFI até 40)"],["y","Amarelo: moderada (41–60)"],["r","Vermelho: alta ou muito alta (61–100)"]])+
+ racional(["IFI = fator de temperatura × fator de molhamento × 100, por evento de horas molhadas seguidas.","Hora molhada: chuva detectável, orvalho estimado ou umidade ≥ 90 %, cada hora contada uma vez.","Fator de temperatura: 0 a 10 °C, 1 de 20 a 26 °C, 0 a partir de 27,5 °C. Fator de molhamento: 0 abaixo de 6 h, 1 a partir de 12 h.","Fontes: Yorinori et al. (Embrapa Soja); o índice considera só o clima, não o inóculo."],"indicar a favorabilidade climática à ferrugem-asiática da soja.")+
+ notes([["n","Índice já em produção no AgriVox, com a regra de molhamento atual; usa a previsão hora a hora e os dados dos 7 dias passados. A curva de 6 a 12 horas de molhamento foi preservada; a faixa 'Alta' passou a vermelho e o índice de manchas tem teto de 100."]]))}
 
 const PROD_IDS=["pulverizacao","deriva","chuva"];
 PROD_IDS.forEach(id=>V[id]=R=>R.prod?pScreen(id,R.prod):`<div class="ask"><strong>${S.data&&S.data.omm===undefined?"Os índices em produção só aparecem na versão publicada, que busca os dados ao vivo.":"Os dados dos índices em produção não carregaram. Tente calcular de novo."}</strong></div>`);
@@ -699,7 +717,16 @@ function painel(R){const H=R.H,n=H[0];const card=(id,t,c,lab,big,p)=>`<a class="
  const J=r=>{const h=+r.t.slice(11,13);return h>=6&&h<=22};const og72=H.slice(0,72).filter(r=>J(r)&&r.og==="g").length;
  const d0=H[0].t.slice(0,10);const ifoMx=Math.max(...H.slice(0,18).map(r=>r.IFO));const m=R.mofo;
  const cl3=x=>x<=30?["baixa","g"]:x<=60?["moderada","y"]:["alta","r"];const mb=x=>x<=30?["baixa","g"]:x<=50?["moderada","y"]:x<=70?["alta","r"]:["muito alta","r"];
- return`<section class="grid">
+ return`<section class="notes"><h3>O que mudou nesta versão (29/12/2026)</h3><ul>
+ <li class="n"><span class="tag">1</span>Pulverização: vento, rajada, Delta T e inversão passaram a definir a cor da hora, e o vermelho prevalece sobre a nota. Verde de temperatura em 20–30 °C e piso de umidade relativa em 55%.</li>
+ <li class="n"><span class="tag">2</span>O vento continua vindo a 10 m e passou a ser classificado pela escala Beaufort: 6–11 km/h é brisa leve (ideal) e 12–19 km/h é vento leve (evitar herbicidas).</li>
+ <li class="n"><span class="tag">3</span>Inversão de superfície em três estados (risco provável, indeterminada, sem sinais no modelo), por vento, amplitude diária e Delta T. Saiu a comparação entre 2 m e 80 m. Com os três sinais valendo isoladamente em qualquer hora, nenhuma hora dos locais testados fica sem sinal e a pulverização não chega a verde: o documento que acompanha esta versão traz os números.</li>
+ <li class="n"><span class="tag">4</span>Umidade do solo em cinco classes de percentil. P90 ou mais gera alerta, não bloqueio isolado, e a pulverização não é mais bloqueada pela trafegabilidade.</li>
+ <li class="n"><span class="tag">5</span>Milho com as novas faixas de temperatura do solo (10, 15, 20, 30 e 40 °C), avaliadas na profundidade de semeadura e com a mínima das próximas 48 h. Soja mantém 20–30 °C.</li>
+ <li class="n"><span class="tag">6</span>Ureia: chuva útil em escala contínua de 0 a 20 mm, janela de 0 a 120 h com pesos 1,0, 0,5 e 0,25, e penalização gradual de temperatura. Saíram o degrau em 2 mm e o degrau aos 30 °C. A tela de operações passou a mostrar o volume acumulado, o tempo até a primeira chuva útil e a confiança da previsão.</li>
+ <li class="n"><span class="tag">7</span>Molhamento: hora molhada com chuva, orvalho estimado ou umidade de 90% ou mais, sem depender de 0,5 °C e sem interpolação. A curva de 6 a 12 h da ferrugem foi preservada.</li>
+ <li class="n"><span class="tag">8</span>Ferrugem com a faixa "Alta" em vermelho, manchas com teto de 100, durações exibidas em horas e a escala de orvalho reordenada.</li>
+ </ul></section><section class="grid">
  ${S.crop?card("semeadura","Oportunidade de semeadura",n.sem,{g:"Boa oportunidade",y:"Atenção",r:"Não favorável"}[n.sem]+" agora",bs?span(bs):"Sem período em 3 dias",`Cultura: ${CROPS[S.crop].nome}`):card("semeadura","Oportunidade de semeadura","n","Escolha a cultura","—","Soja ou milho, no topo da página")}
  ${card("colheita","Janela de colheita",n.col,{g:"Favorável",y:"Atenção",r:"Não recomendado"}[n.col]+" agora",bc?span(bc):"Sem janela em 24 h",bc?`${bc.n} h contínuas`:"")}
  ${card("secagem","Potencial de secagem",n.IPSA>=70?"g":n.IPSA>=55?"y":"r","IPSA "+fmt(n.IPSA)+" agora",H.slice(0,24).filter(r=>r.util).length+" h de janela útil","Próximas 24 h")}
