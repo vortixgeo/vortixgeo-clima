@@ -135,6 +135,15 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
    </div>
    <div class="cropnote">Os cálculos de semeadura e temperatura do solo valem só para soja e milho. Você pode trocar a cultura quando quiser.</div>
   </div>
+  <div class="crop">
+   <div class="now"><small>Textura do solo</small><b id="soloname">ARGILOSA</b></div>
+   <div class="seg" role="group" aria-label="Trocar a textura do solo">
+    <button type="button" data-solo="arenosa" aria-pressed="false">Arenosa</button>
+    <button type="button" data-solo="media" aria-pressed="false">Média</button>
+    <button type="button" data-solo="argilosa" aria-pressed="false">Argilosa</button>
+   </div>
+   <div class="cropnote">Define a capacidade de água disponível do solo, que é a base do cálculo de umidade: arenosa 46 mm, média 72 mm, argilosa 98 mm. Classes do ZARC/MAPA, para 65 cm de profundidade efetiva de raiz.</div>
+  </div>
  </section>
 
  <div class="ask" id="ask" hidden>
@@ -168,7 +177,7 @@ const pw=(x,p)=>{if(x<=p[0][0])return p[0][1];for(let i=1;i<p.length;i++)if(x<=p
 const CROPS={SOJA:{g:[20,30],a:[18,35],crit:18,nome:"Soja"},MILHO:{g:[20,30],a:[15,40],crit:15,nome:"Milho"}};
 
 /* ---------- estado ---------- */
-const S={mode:"cidade",place:null,crop:null,data:null,res:null};
+const S={mode:"cidade",place:null,crop:null,solo:"argilosa",data:null,res:null};
 const INDICES=[
  ["painel","Painel"],["semeadura","Semeadura"],["colheita","Colheita"],["secagem","Potencial de secagem"],["operacoes","Horas operacionais"],
  ["radiacao","Radiação solar"],["solo","Temperatura do solo"],["orvalho","Ponto de orvalho"],["mofo","Mofo-branco"],["manchas","Manchas foliares"],
@@ -204,6 +213,13 @@ function status(t,err){const s=$("#status");s.textContent=t||"";s.className="sta
 
 /* ---------- cultura ---------- */
 const cropKey=()=>S.place?`agx-crop-${S.place.lat.toFixed(3)},${S.place.lon.toFixed(3)}`:null;
+const soloKey=()=>S.place?`agx-solo-${S.place.lat.toFixed(3)},${S.place.lon.toFixed(3)}`:null;
+const SOLO_NOME={arenosa:"ARENOSA",media:"MÉDIA",argilosa:"ARGILOSA"};
+function paintSolo(){const e=$("#soloname");if(e)e.textContent=SOLO_NOME[S.solo]||"ARGILOSA";
+ document.querySelectorAll("[data-solo]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.solo===S.solo))}
+document.querySelectorAll("[data-solo]").forEach(b=>b.addEventListener("click",()=>{S.solo=b.dataset.solo;
+ if(soloKey())store.set(soloKey(),S.solo);paintSolo();
+ if(S.data&&S.crop){S.res=compute(S.data,S.crop);render()}}));
 document.querySelectorAll("[data-crop]").forEach(b=>b.addEventListener("click",()=>{S.crop=b.dataset.crop;if(cropKey())store.set(cropKey(),S.crop);$("#ask").hidden=true;if(/Escolha a cultura/.test($("#status").textContent))status("");paintCrop();if(S.data){S.res=compute(S.data,S.crop);render()}}));
 function paintCrop(){$("#cropname").textContent=S.crop?CROPS[S.crop].nome.toUpperCase():"—";document.querySelectorAll(".crop .seg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.crop===S.crop))}
 
@@ -211,7 +227,8 @@ function paintCrop(){$("#cropname").textContent=S.crop?CROPS[S.crop].nome.toUppe
 async function twc(path,lat,lon){const u=`https://api.weather.com${path}?geocode=${lat.toFixed(3)},${lon.toFixed(3)}&units=m&language=pt-BR&format=json&apiKey=${TWC_KEY}`;const r=await fetch(u);if(!r.ok)throw new Error(`A previsão não respondeu (HTTP ${r.status}). Tente novamente mais tarde.`);return r.json()}
 const om=async u=>{const r=await fetch(u);const j=await r.json();if(j.error)throw new Error("Os dados complementares não responderam. Tente novamente mais tarde.");return j};
 async function go(place){S.place=place;store.set("agx-last",place);setTimeout(paintSaved,0);$("#loc").textContent=place.nome+` · ${fmt(place.lat,3)} / ${fmt(place.lon,3)}`;
- const saved=store.get(cropKey());S.crop=saved||null;paintCrop();$("#ask").hidden=!!saved;
+ const saved=store.get(cropKey());S.crop=saved||null;paintCrop();
+ S.solo=store.get(soloKey())||"argilosa";paintSolo();$("#ask").hidden=!!saved;
  status("Buscando dados da previsão e do histórico… (o histórico do solo e da radiação leva alguns segundos)");$("#view").innerHTML="";S.data=null;
  const {lat,lon}=place;const today=new Date();const y=today.getFullYear();
  const d0=new Date(today.getTime()-366*864e5).toISOString().slice(0,10),d1=new Date(today.getTime()-2*864e5).toISOString().slice(0,10);
@@ -233,23 +250,43 @@ function compute(D,crop){
  const L=CROPS[crop];const f=D.f15,o=D.omf.hourly,os=D.oms.hourly;
  const oi={};o.time.forEach((t,i)=>oi[t]=i);const osi={};os.time.forEach((t,i)=>osi[t]=i);
  const sm=(h,i)=>{const a=h.soil_moisture_0_to_1cm[i],b=h.soil_moisture_1_to_3cm[i],c=h.soil_moisture_3_to_9cm[i];return a==null||b==null||c==null?null:(a+2*b+6*c)/9};
- /* ---- índice relativo de umidade do solo ----
-    Escala do próprio ponto, p2 a p98, sobre a janela de histórico disponível.
-    As classes são as que o Floss definiu: P10, P25, P75 e P90. A janela de
-    referência está sendo estendida para climatologia de vários anos com janela
-    de dia do ano; o que muda é o comprimento da base, não a escala nem as classes. */
+ /* ---- água disponível no solo, por balanço hídrico ----
+    Balanço sequencial diário de Thornthwaite e Mather (1955), alimentado pela
+    chuva e pela evapotranspiração de referência diárias dos 92 dias anteriores
+    e da previsão. O resultado é o armazenamento de água no solo em percentual
+    da capacidade de água disponível (CAD) — grandeza física — e não mais uma
+    posição relativa dentro da janela.
+    CAD = água disponível da classe textural x profundidade efetiva de raiz.
+    Classes do ZARC/MAPA (Teixeira et al., 2021): arenosa 0,7 mm/cm, média
+    1,1 mm/cm, argilosa 1,5 mm/cm. Profundidade efetiva de 65 cm, que dá 98 mm
+    para a argilosa — os ~100 mm que Monteiro, Sentelhas e Piedade (2014)
+    adotam como representativos dos latossolos.
+    Dia trabalhável: chuva do dia abaixo de 5 mm, chuva do dia anterior abaixo
+    de 10 mm e armazenamento entre 40 e 90% da CAD (Monteiro, Sentelhas e
+    Piedade, 2014; Estrada et al., 2015; Embrapa, Documentos 58, 2000).
+    O piso de 40% vale para semeadura e preparo, operações que revolvem o solo;
+    para entrada na área valem o teto de 90% e a chuva recente. */
  const SEM_SOLO=false;
- let p2=D.p2,p98=D.p98;
- if(p2==null){const hv=[];os.time.forEach((t,i)=>{const v=sm(os,i);if(v!=null)hv.push(v)});hv.sort((a,b)=>a-b);
-  p2=hv.length?hv[Math.floor(.02*(hv.length-1))]:null;p98=hv.length?hv[Math.floor(.98*(hv.length-1))]:null}
- const relV=v=>(v==null||p2==null||p98==null||p98<=p2)?null:Math.min(100,Math.max(0,100*(v-p2)/(p98-p2)));
- // chuva passada (Open-Meteo antes da 1ª hora da TWC) + previsão TWC
+ const AD_TEX={arenosa:0.7,media:1.1,argilosa:1.5},PROF_RAIZ=65;
+ const textura=S.solo||"argilosa";
+ const CAD=Math.round(AD_TEX[textura]*PROF_RAIZ);
+ const dd=D.omf.daily,armD={},chuvaD={},chuvaOnt={};
+ {let a=CAD,nac=0;
+  for(let i=0;i<dd.time.length;i++){
+   const t=dd.time[i],p=dd.precipitation_sum[i],e=dd.et0_fao_evapotranspiration[i];
+   chuvaD[t]=p??0;chuvaOnt[t]=i>0?(dd.precipitation_sum[i-1]??0):0;
+   if(p==null||e==null){armD[t]=null;continue}
+   const df=p-e;
+   if(df<0){nac+=df;a=CAD*Math.exp(nac/CAD)}
+   else{a=Math.min(CAD,a+df);nac=a>0?CAD*Math.log(a/CAD):-1e9}
+   armD[t]=Math.round(1000*a/CAD)/10}}
+  // chuva passada (Open-Meteo antes da 1ª hora da TWC) + previsão TWC
  const N=Math.min(f.validTimeLocal.length,8*24);const first=f.validTimeLocal[0].slice(0,13)+":00";
  const rain={};o.time.forEach((t,i)=>{if(t<first)rain[t]=o.precipitation[i]||0});
  const H=[];
  for(let i=0;i<N;i++){const t=f.validTimeLocal[i].slice(0,13)+":00";const j=oi[t],k=osi[t];
   const r={t,T:f.temperature[i],Td:f.temperatureDewPoint[i],UR:f.relativeHumidity[i],v:f.windSpeed[i],g:f.windGust[i]??f.windSpeed[i],P1:f.qpf[i]||0,pop:f.precipChance[i]||0,nb:f.cloudCover[i],vis:f.visibility[i],icon:f.iconCode[i],day:f.dayOrNight[i]==="D",
-   rad:j!=null?o.shortwave_radiation[j]:null,nl:j!=null?o.cloud_cover_low[j]:null,Ts:j!=null?o.soil_temperature_6cm[j]:null,u:k!=null?relV(sm(os,k)):null};
+   rad:j!=null?o.shortwave_radiation[j]:null,nl:j!=null?o.cloud_cover_low[j]:null,Ts:j!=null?o.soil_temperature_6cm[j]:null,u:armD[t.slice(0,10)]??null,chuvaDia:chuvaD[t.slice(0,10)]??0,chuvaOntem:chuvaOnt[t.slice(0,10)]??0};
   rain[t]=r.P1;H.push(r)}
  const times=Object.keys(rain).sort();const ri={};times.forEach((t,i)=>ri[t]=i);
  const back=(t,n)=>{const i=ri[t];let s=0;for(let q=Math.max(0,i-n+1);q<=i;q++)s+=rain[times[q]];return s};
@@ -275,8 +312,16 @@ function compute(D,crop){
   r.temporal=THUNDER_ALTO.includes(r.icon)?"alto":THUNDER_MOD.includes(r.icon)?"moderado":"baixo";
   r.P6=back(r.t,6);r.P24=back(r.t,24);r.P72=back(r.t,72);
   r.pop2=Math.max(...H.slice(i,i+2).map(x=>x.pop));r.pop6=Math.max(...H.slice(i,i+6).map(x=>x.pop));
-  let tr=2;if(r.u!=null&&r.u>=90)tr=1;else if(r.u!=null&&r.u>=75&&(r.P24>=10||r.P6>5))tr=1;if(r.P1>=0.1||r.P24>25)tr=0;r.traf=tr;
-  r.soloCls=r.u==null?null:(r.u<10?"muito seco":r.u<25?"seco":r.u<75?"intermediário":r.u<90?"úmido":"muito úmido");
+  /* Entrada na área. A CAD vai do ponto de murcha à capacidade de campo, então 100%
+     da CAD é solo drenado, não encharcado: a escala não enxerga água livre. Por isso
+     o armazenamento sozinho nunca bloqueia — quem bloqueia é chuva recente sobre solo
+     já cheio. Estrutura original mantida; o que mudou foi a base da variável. */
+  const chuvaNaoTrab=r.chuvaDia>=5||r.chuvaOntem>=10;
+  let tr=2;if(r.u!=null&&r.u>90)tr=1;else if(r.u!=null&&r.u>=75&&(r.P24>=10||r.P6>5))tr=1;
+  if(chuvaNaoTrab)tr=Math.min(tr,1);
+  if(r.u!=null&&r.u>90&&chuvaNaoTrab)tr=0;
+  if(r.P1>=0.1||r.P24>25)tr=0;r.traf=tr;
+  r.soloCls=r.u==null?null:(r.u<40?"seco":r.u<75?"adequado":r.u<=90?"úmido":"muito úmido");
   const s=solar(r.t);r.elev=s.elev;r.Rso=s.Rso});
  // motor de molhamento (respostas 14–17, 43)
  let st="seco",uds=0,wetH=0,lvl=60,buf=[];const cond=i=>H[i]&&((H[i].IFO>=71&&H[i].dd<=1)||H[i].UR>=90);
@@ -301,11 +346,11 @@ function compute(D,crop){
   const ISO=0.35*lin(r.P24,25,10)+0.25*lin(r.P72,50,25)+0.20*rec+0.20*lin(et0[r.t.slice(0,10)]||0,1.5,3);
   const f24=fwd(i,1,25),f2472=fwd(i,25,73),f72=fwd(i,1,73),imax=Math.max(0,...H.slice(i+1,i+25).map(x=>x.P1));const u=r.u==null?50:r.u;let s24,s72;
   if(u<40){s24=two(f24,2,5,20,35);s72=two(f2472,5,10,30,50)}else if(u<=75){s24=lin(f24,35,15);s72=lin(f2472,50,20)}else{s24=lin(f24,35,5);s72=lin(f2472,50,10)}
-  const IHE=0.60*two(u,10,25,75,90)+0.25*s24+0.15*s72;const mn48=Math.min(...H.slice(i,i+48).map(x=>x.Ts).filter(x=>x!=null));const ITE=0.80*two(r.Ts,L.a[0],L.g[0],L.g[1],L.a[1])+0.20*lin(mn48,L.crit,L.g[0]);
+  const IHE=0.60*two(u,40,50,80,90)+0.25*s24+0.15*s72;const mn48=Math.min(...H.slice(i,i+48).map(x=>x.Ts).filter(x=>x!=null));const ITE=0.80*two(r.Ts,L.a[0],L.g[0],L.g[1],L.a[1])+0.20*lin(mn48,L.crit,L.g[0]);
   const IEX=0.50*lin(f72,50,30)+0.30*lin(imax,25,10)+0.20*(r.temporal==="alto"?0:r.temporal==="moderado"?50:100);
   r.IOCS=0.30*ISO+0.30*IHE+0.20*ITE+0.20*IEX;r.f24=f24;r.f72=f72;r.imax=imax;
   let frio=0,run=0;H.slice(i,i+24).forEach(x=>{run=x.Ts<L.crit?run+1:0;frio=Math.max(frio,run)});
-  const bl=[];if(u>=90)bl.push("solo muito úmido");if(u<10)bl.push("solo muito seco");if(r.P1>=0.1)bl.push("chuva");if(f72>50)bl.push("mais de 50 mm em 72 h");if(imax>25)bl.push("chuva intensa em 24 h");if(r.temporal==="alto")bl.push("temporal");if(r.day&&r.Ts<L.crit)bl.push("solo frio");
+  const bl=[];if(u>90)bl.push("solo muito úmido");if(u<40)bl.push("solo seco para preparo");if(r.P1>=0.1)bl.push("chuva");if(f72>50)bl.push("mais de 50 mm em 72 h");if(imax>25)bl.push("chuva intensa em 24 h");if(r.temporal==="alto")bl.push("temporal");if(r.day&&r.Ts<L.crit)bl.push("solo frio");
   r.semBl=bl;r.semSeca=r.P1<0.1&&r.pop<50&&r.traf>0});
  H.forEach((r,i)=>{let n=0;for(let q=i;q<H.length&&H[q].semSeca;q++)n++;if(n<3&&!r.semBl.length)r.semBl.push(r.traf===0?"trafegabilidade baixa":"janela seca menor que 3 h");r.sem=r.semBl.length?"r":(r.IOCS>=75?"g":r.IOCS>=60?"y":"r")});
  /* ---- secagem (respostas 2a, 9, 22–24) ---- */
@@ -360,8 +405,8 @@ function compute(D,crop){
  const ch72=w72.reduce((a,x)=>a+x.P1,0);const nb48=w48.reduce((a,x)=>a+x.nb,0)/48;
  const ipsaD=w48.filter(x=>{const h=+x.t.slice(11,13);return h>=8&&h<=18});const ipsa48=ipsaD.reduce((a,x)=>a+x.IPSA,0)/Math.max(1,ipsaD.length);
  let rain7=0;times.filter(t=>t<first).slice(-24*7).forEach(t=>rain7+=rain[t]);
- const relDia={};os.time.forEach((t,i)=>{if(t.endsWith("12:00")&&t<first)relDia[t.slice(0,10)]=relV(sm(os,i))});
- let soloRun=0;Object.keys(relDia).sort().forEach(d=>{soloRun=relDia[d]>=80?soloRun+1:0});
+ const hoje=first.slice(0,10);
+ let soloRun=0;Object.keys(armD).sort().filter(d=>d<hoje).forEach(d=>{if(armD[d]!=null)soloRun=armD[d]>=80?soloRun+1:0});
  const H0=H[0];const sT=pw(H0.Ts??20,[[8,0],[20,100],[25,100],[28,0]]);
  const IA=H0.u==null?(0.25*sT+0.10*lin(rain7,10,50)+0.10*lin(ipsa48,80,40))/0.45
   :0.25*sT+0.35*lin(H0.u,50,85)+0.20*lin(soloRun,3,10)+0.10*lin(rain7,10,50)+0.10*lin(ipsa48,80,40);
@@ -382,7 +427,7 @@ function compute(D,crop){
  const jr=(()=>{let b=null,c=null;H.slice(0,72).forEach(x=>{if(x.II!=null&&x.II>=71){if(!c)c={a:x,n:0};c.n++;c.z=x;if(!b||c.n>b.n)b={...c}}else c=null});return b})();
  const mofo={jr,tendM,IFMB,IA,II,IP:IPm,molh48,molh72,Tmol,ur86,dTn,ch72,rain7,soloRun,u:H0.u,Ts:H0.Ts,pers,frioUmido:H0.T>=15&&H0.T<=22&&(H0.MFE||H0.UR>=86)};
  let prod=null;try{prod=D.omm?computeProd(D):null}catch(e){console.error(e)}
- return{H,p2,p98,dR,climDia,dP,man,mofo,crop,first,prod,semSolo:SEM_SOLO};
+ return{H,CAD,textura,dR,climDia,dP,man,mofo,crop,first,prod,semSolo:SEM_SOLO};
 }
 
 /* ---------- apresentação ---------- */
@@ -435,9 +480,9 @@ V.semeadura=R=>{if(!S.crop)return needCrop();const H=R.H,n=H[0],L=CROPS[S.crop];
  <div class="foot">${kpi("Dias secos anteriores",ds+(ds===1?" dia":" dias"),ds>=2&&ds<=5?"Potencialmente bom":ds<=1?"Atenção ao solo úmido":"Atenção a ressecamento")}${kpi("Temperatura favorável",`${L.g[0]}–${L.g[1]} °C`,`${L.nome}, solo a 6 cm`)}${kpi("Risco de excesso",ex[0],"Próximas 72 h",CLS[ex[1]])}</div>
  ${week(H,"sem",hs=>hs.filter(r=>{const h=+r.t.slice(11,13);return h>=6&&h<=22&&r.sem==="g"}).length+" h verdes")}`,
  legend([["g","Verde: oportunidade climática favorável"],["y","Amarelo: atenção, condições moderadas"],["r","Vermelho: desfavorável"]])+
- vtable([["Umidade do solo 0–9 cm (escala do local)",fmt(n.u)+" %","P25–P75","P10–P25 ou P75–P90","< P10 ou ≥ P90",band(n.u,x=>x>=25&&x<75,x=>x>=10&&x<90)],["Chuva últimas 24 h",fmt(n.P24,1)+" mm","0–10","10–25","> 25",band(n.P24,x=>x<=10,x=>x<=25)],["Chuva últimas 72 h",fmt(n.P72,1)+" mm","0–25","25–50","> 50",band(n.P72,x=>x<=25,x=>x<=50)],[`Temperatura do solo – ${L.nome.toLowerCase()}`,fmt(n.Ts,1)+" °C",`${L.g[0]}–${L.g[1]}`,`${L.a[0]}–${L.g[0]} ou ${L.g[1]}–${L.a[1]}`,`< ${L.a[0]} ou > ${L.a[1]}`,n.solo],["Chuva prevista 0–24 h",fmt(n.f24,1)+" mm","5–20*","2–5 ou 20–35","> 35",band(n.f24,x=>x>=5&&x<=20,x=>x<=35)],["Chuva acumulada 72 h",fmt(n.f72,1)+" mm","≤ 30","30–50","> 50",band(n.f72,x=>x<=30,x=>x<=50)],["Intensidade máx. 24 h",fmt(n.imax,1)+" mm/h","< 10","10–25","> 25",band(n.imax,x=>x<10,x=>x<=25)],["Temporal",n.temporal,"baixo","moderado","alto",{baixo:"g",moderado:"y",alto:"r"}[n.temporal]]])+
+ vtable([["Água disponível no solo",fmt(n.u)+" % da capacidade","40 a 75% — adequado","75 a 90% — úmido","acima de 90% muito úmido, abaixo de 40% seco",band(n.u,x=>x>=40&&x<75,x=>x>=40&&x<=90)],["Chuva últimas 24 h",fmt(n.P24,1)+" mm","0–10","10–25","> 25",band(n.P24,x=>x<=10,x=>x<=25)],["Chuva últimas 72 h",fmt(n.P72,1)+" mm","0–25","25–50","> 50",band(n.P72,x=>x<=25,x=>x<=50)],[`Temperatura do solo – ${L.nome.toLowerCase()}`,fmt(n.Ts,1)+" °C",`${L.g[0]}–${L.g[1]}`,`${L.a[0]}–${L.g[0]} ou ${L.g[1]}–${L.a[1]}`,`< ${L.a[0]} ou > ${L.a[1]}`,n.solo],["Chuva prevista 0–24 h",fmt(n.f24,1)+" mm","5–20*","2–5 ou 20–35","> 35",band(n.f24,x=>x>=5&&x<=20,x=>x<=35)],["Chuva acumulada 72 h",fmt(n.f72,1)+" mm","≤ 30","30–50","> 50",band(n.f72,x=>x<=30,x=>x<=50)],["Intensidade máx. 24 h",fmt(n.imax,1)+" mm/h","< 10","10–25","> 25",band(n.imax,x=>x<10,x=>x<=25)],["Temporal",n.temporal,"baixo","moderado","alto",{baixo:"g",moderado:"y",alto:"r"}[n.temporal]]])+
  racional(["Índice de umidade do solo na escala do próprio local (0% = mais seco do ano, 100% = mais úmido).","Chuva acumulada recente e sequência de dias secos.","Evapotranspiração estimada (ET0).","Temperatura do solo a 6 cm por cultura.","Chuva prevista para 24 h e 72 h, intensidade e temporal."],"transformar a previsão climática em janela prática para semeadura.")+
- notes([["n","Umidade do solo na escala do próprio ponto, nas cinco classes que você definiu: abaixo de P10 muito seco, P10 a P25 seco, P25 a P75 intermediário, P75 a P90 úmido, P90 ou mais muito úmido. Semear sem ressalva na classe intermediária; atenção em seco e úmido; alerta em muito seco e muito úmido."],["n","A janela de referência dessa escala está sendo estendida para climatologia de vários anos com janela de dia do ano. O que muda é o comprimento da base; a escala e as classes seguem como estão."],["n","Temperatura do solo na profundidade de semeadura, com a mínima das próximas 48 h: milho abaixo de 10 °C vermelho, 10 a 15 °C risco elevado, 15 a 20 °C amarelo, 20 a 30 °C favorável (25 a 30 °C ideal), acima de 40 °C vermelho; soja mantém 20 a 30 °C. Os 15 °C são margem operacional, não mínimo fisiológico."],["n","Exibimos 7 dias; o slide mostra 3."]]))};
+ notes([["n","Umidade do solo agora é o armazenamento de água em percentual da capacidade de água disponível do solo (CAD), por balanço hídrico diário de Thornthwaite e Mather (1955). Abaixo de 40% seco para preparo, de 40 a 75% adequado, de 75 a 90% úmido, acima de 90% muito úmido."],["q","O piso de 40% vem de Monteiro, Sentelhas e Piedade (2014), que o justificam pelo risco de desagregação da estrutura do solo e de erosão em operações que revolvem o solo. Por isso ele vale na semeadura e no preparo, e não na entrada na área. Esse piso torna a semeadura mais restritiva do que estava. Faz sentido para você?"],["n","Temperatura do solo na profundidade de semeadura, com a mínima das próximas 48 h: milho abaixo de 10 °C vermelho, 10 a 15 °C risco elevado, 15 a 20 °C amarelo, 20 a 30 °C favorável (25 a 30 °C ideal), acima de 40 °C vermelho; soja mantém 20 a 30 °C. Os 15 °C são margem operacional, não mínimo fisiológico."],["n","Exibimos 7 dias; o slide mostra 3."]]))};
 
 V.secagem=R=>{const H=R.H,n=H[0];const cl=x=>x<40?["MUITO BAIXA","r"]:x<55?["BAIXA","r"]:x<70?["MODERADA","y"]:x<85?["ALTA","g"]:["MUITO ALTA","g"];const c=cl(n.IPSA);
  const d0=H[0].t.slice(0,10);const per=(a,b)=>{const s=H.filter(r=>r.t.slice(0,10)===d0&&+r.t.slice(11,13)>=a&&+r.t.slice(11,13)<=b);return s.length?cl(s.reduce((p,q)=>p+q.IPSA,0)/s.length)[0].toLowerCase():"—"};
@@ -521,7 +566,7 @@ V.mofo=R=>{const m=R.mofo,H=R.H;const cl=x=>x<=30?["BAIXA","g"]:x<=50?["MODERADA
  <div class="foot">${kpi("Ambiente frio/úmido",m.frioUmido?"Presente":"Ausente","Agora")}${kpi("Temperatura ideal","15–22 °C",m.Tmol!=null?`No molhamento: ${fmt(m.Tmol,1)} °C`:"Sem molhamento previsto")}${kpi("Tendência",m.tendM>=75?"Aumentando":m.tendM<=25?"Diminuindo":"Mantendo","Próximas 24 h x 24–72 h")}${kpi("Janela de maior risco",m.jr?span(m.jr):"Sem bloco de infecção alta",m.jr?(m.jr.n>=6?"Alerta: 6 h ou mais seguidas":m.jr.n+" h seguidas"):"Próximas 72 h")}</div>
  ${week(H,r=>r.mofoProp?"r":"g",hs=>hs.filter(r=>r.mofoProp).length+" h propícias","Próximos 7 dias · horas com ambiente propício",false)}`,
  legend([["g","Verde: baixa favorabilidade"],["y","Amarelo: moderada"],["r","Vermelho: alta favorabilidade"]])+
- vtable([["Temperatura do solo (6 cm)",fmt(m.Ts,1)+" °C","< 8","8–12","> 20–25",m.Ts>20&&m.Ts<=25?"r":m.Ts<8?"g":"y"],["Umidade do solo (escala do local)",fmt(m.u)+" %","< 50","50–85","> 85",band(m.u,x=>x<50,x=>x<=85)],["Dias de solo úmido seguidos",m.soloRun,"< 3","3–10","> 10",band(m.soloRun,x=>x<3,x=>x<=10)],["Chuva últimos 7 dias",fmt(m.rain7)+" mm","< 10","10–50","> 50",band(m.rain7,x=>x<10,x=>x<=50)],["Molhamento foliar (48 h)",m.molh48+" h","< 6","6–24","> 24",band(m.molh48,x=>x<6,x=>x<=24)],["Horas UR ≥ 86% (24 h)",m.ur86+" h","< 4","4–12","> 12",band(m.ur86,x=>x<4,x=>x<=12)],["T − Td noturno",fmt(m.dTn,1)+" °C","> 5","1–5","< 1",band(m.dTn,x=>x>5,x=>x>=1)],["Chuva prevista 72 h",fmt(m.ch72)+" mm","< 5","5–30","> 30",band(m.ch72,x=>x<5,x=>x<=30)]])+
+ vtable([["Temperatura do solo (6 cm)",fmt(m.Ts,1)+" °C","< 8","8–12","> 20–25",m.Ts>20&&m.Ts<=25?"r":m.Ts<8?"g":"y"],["Água disponível no solo",fmt(m.u)+" % da capacidade","< 50","50–85","> 85",band(m.u,x=>x<50,x=>x<=85)],["Dias de solo úmido seguidos",m.soloRun,"< 3","3–10","> 10",band(m.soloRun,x=>x<3,x=>x<=10)],["Chuva últimos 7 dias",fmt(m.rain7)+" mm","< 10","10–50","> 50",band(m.rain7,x=>x<10,x=>x<=50)],["Molhamento foliar (48 h)",m.molh48+" h","< 6","6–24","> 24",band(m.molh48,x=>x<6,x=>x<=24)],["Horas UR ≥ 86% (24 h)",m.ur86+" h","< 4","4–12","> 12",band(m.ur86,x=>x<4,x=>x<=12)],["T − Td noturno",fmt(m.dTn,1)+" °C","> 5","1–5","< 1",band(m.dTn,x=>x>5,x=>x>=1)],["Chuva prevista 72 h",fmt(m.ch72)+" mm","< 5","5–30","> 30",band(m.ch72,x=>x<5,x=>x<=30)]])+
  racional(["IFMB = 40% apotécios (solo) + 45% infecção (48 h) + 15% persistência (72 h).","Molhamento pelo motor comum; dias úmidos pela chuva e pelo molhamento."],"indicar a pressão climática para mofo-branco em culturas suscetíveis.")+
  notes([["n","A umidade do solo entra na escala do próprio ponto; os pesos do índice de apotécios seguem a definição do Floss e não foram alterados."],["n","O molhamento usa o motor comum: chuva, orvalho estimado ou umidade de 90% ou mais."],["n","Os 7 dias mostram as horas com ambiente propício (resposta 54); a nota principal fica no horizonte de 48–72 h definido no slide."]]))};
 
@@ -726,6 +771,8 @@ function painel(R){const H=R.H,n=H[0];const card=(id,t,c,lab,big,p)=>`<a class="
  const d0=H[0].t.slice(0,10);const ifoMx=Math.max(...H.slice(0,18).map(r=>r.IFO));const m=R.mofo;
  const cl3=x=>x<=30?["baixa","g"]:x<=60?["moderada","y"]:["alta","r"];const mb=x=>x<=30?["baixa","g"]:x<=50?["moderada","y"]:x<=70?["alta","r"]:["muito alta","r"];
  return`<section class="notes"><h3>O que mudou nesta versão (29/12/2026)</h3><ul>
+ <li class="n"><span class="tag">A</span><b>Umidade do solo:</b> deixou de ser posição relativa numa janela de 92 dias e passou a ser o armazenamento de água em percentual da capacidade de água disponível do solo (CAD), por balanço hídrico diário de Thornthwaite e Mather (1955), com chuva e evapotranspiração de referência. A CAD vem da classe textural, pela tabela do ZARC/MAPA, e é escolhida por local no seletor acima: arenosa 46 mm, média 72 mm, argilosa 98 mm, para 65 cm de profundidade efetiva. A classe argilosa dá praticamente os 100 mm que Monteiro, Sentelhas e Piedade (2014) adotam para latossolo.</li>
+ <li class="n"><span class="tag">B</span><b>Seis índices leem essa variável</b> e todos foram revistos: entrada na área, rótulo do solo na tela, semeadura, dias de solo úmido seguidos, mofo branco e a linha de umidade do solo. Na semeadura o piso passou a ser 40% da CAD, limite da literatura para operação que revolve o solo, o que a torna mais restritiva do que estava. Na entrada na área a estrutura segue a sua: o armazenamento nunca bloqueia sozinho, porque 100% da CAD é solo na capacidade de campo, já drenado, e não encharcamento — quem bloqueia é chuva recente sobre solo cheio. No mofo branco os valores de 50 e 85 seguem como você definiu, agora sobre a escala nova.</li>
  <li class="n"><span class="tag">1</span>Pulverização: vento, rajada, Delta T e inversão passaram a definir a cor da hora, e o vermelho prevalece sobre a nota. Verde de temperatura em 20–30 °C e piso de umidade relativa em 55%.</li>
  <li class="n"><span class="tag">2</span>O vento médio passou a ser convertido de 10 m para a altura do bico antes de ser comparado com as faixas, pelo perfil logarítmico do vento (bico a 0,5 m, perfil da equação 47 da FAO-56; fator 0,51). As faixas ficam como você definiu: 3,2 a 6,5 km/h verde e 6,5 a 9,5 km/h amarelo. A redução não é aplicada às rajadas.</li>
  <li class="n"><span class="tag">3</span>Inversão de superfície em três estados (risco provável, indeterminada, sem sinais no modelo). Saiu a comparação entre 2 m e 80 m. A triagem pelos indicadores vale na janela de cerca de 2 h antes do pôr do sol até 2 h após o nascer; fora dela a tela mostra ausência de sinais no modelo, que não significa inversão descartada. O limiar de 11 km/h é lido a 2 m, que é a altura da referência original.</li>
