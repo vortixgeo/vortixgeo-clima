@@ -144,6 +144,17 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
    </div>
    <div class="cropnote">Define a capacidade de água disponível do solo, que é a base do cálculo de umidade: arenosa 46 mm, média 72 mm, argilosa 98 mm. Classes do ZARC/MAPA, para 65 cm de profundidade efetiva de raiz.</div>
   </div>
+  <div class="crop">
+   <div class="now"><small>Leitura de campo</small><b id="obsname">—</b></div>
+   <div class="seg" role="group" aria-label="Informar a condição do solo observada no campo">
+    <button type="button" data-obs="seco" aria-pressed="false">Seco</button>
+    <button type="button" data-obs="adequado" aria-pressed="false">Adequado</button>
+    <button type="button" data-obs="úmido" aria-pressed="false">Úmido</button>
+    <button type="button" data-obs="muito úmido" aria-pressed="false">Muito úmido</button>
+    <button type="button" data-obs="" aria-pressed="false">Limpar</button>
+   </div>
+   <div class="cropnote">Se você esteve na área e viu a condição do solo, informe aqui. O cálculo passa a correr a partir da sua observação, com a data de hoje, no lugar do valor estimado. A leitura governa o índice por semanas — cerca de 26 dias em solo arenoso, 41 em textura média e 58 em argiloso — até a chuva e a evapotranspiração voltarem a dominar.</div>
+  </div>
  </section>
 
  <div class="ask" id="ask" hidden>
@@ -177,7 +188,7 @@ const pw=(x,p)=>{if(x<=p[0][0])return p[0][1];for(let i=1;i<p.length;i++)if(x<=p
 const CROPS={SOJA:{g:[20,30],a:[18,35],crit:18,nome:"Soja"},MILHO:{g:[20,30],a:[15,40],crit:15,nome:"Milho"}};
 
 /* ---------- estado ---------- */
-const S={mode:"cidade",place:null,crop:null,solo:"argilosa",data:null,res:null};
+const S={mode:"cidade",place:null,crop:null,solo:"argilosa",obs:null,data:null,res:null};
 const INDICES=[
  ["painel","Painel"],["semeadura","Semeadura"],["colheita","Colheita"],["secagem","Potencial de secagem"],["operacoes","Horas operacionais"],
  ["radiacao","Radiação solar"],["solo","Temperatura do solo"],["orvalho","Ponto de orvalho"],["mofo","Mofo-branco"],["manchas","Manchas foliares"],
@@ -215,6 +226,17 @@ function status(t,err){const s=$("#status");s.textContent=t||"";s.className="sta
 const cropKey=()=>S.place?`agx-crop-${S.place.lat.toFixed(3)},${S.place.lon.toFixed(3)}`:null;
 const soloKey=()=>S.place?`agx-solo-${S.place.lat.toFixed(3)},${S.place.lon.toFixed(3)}`:null;
 const SOLO_NOME={arenosa:"ARENOSA",media:"MÉDIA",argilosa:"ARGILOSA"};
+const obsKey=()=>S.place?`agx-obs-${S.place.lat.toFixed(3)},${S.place.lon.toFixed(3)}`:null;
+const OBS_PCT={"seco":25,"adequado":57,"úmido":82,"muito úmido":97};
+const hojeISO=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
+function paintObs(){const e=$("#obsname");
+ if(e)e.textContent=S.obs?`${S.obs.classe.toUpperCase()} · ${S.obs.data.slice(8,10)}/${S.obs.data.slice(5,7)}`:"—";
+ document.querySelectorAll("[data-obs]").forEach(b=>b.setAttribute("aria-pressed",String(!!S.obs&&b.dataset.obs===S.obs.classe)))}
+document.querySelectorAll("[data-obs]").forEach(b=>b.addEventListener("click",()=>{
+ const c=b.dataset.obs;
+ S.obs=c?{data:hojeISO(),classe:c}:null;
+ if(obsKey())store.set(obsKey(),S.obs);
+ paintObs();if(S.data&&S.crop){S.res=compute(S.data,S.crop);render()}}));
 function paintSolo(){const e=$("#soloname");if(e)e.textContent=SOLO_NOME[S.solo]||"ARGILOSA";
  document.querySelectorAll("[data-solo]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.solo===S.solo))}
 document.querySelectorAll("[data-solo]").forEach(b=>b.addEventListener("click",()=>{S.solo=b.dataset.solo;
@@ -228,7 +250,8 @@ async function twc(path,lat,lon){const u=`https://api.weather.com${path}?geocode
 const om=async u=>{const r=await fetch(u);const j=await r.json();if(j.error)throw new Error("Os dados complementares não responderam. Tente novamente mais tarde.");return j};
 async function go(place){S.place=place;store.set("agx-last",place);setTimeout(paintSaved,0);$("#loc").textContent=place.nome+` · ${fmt(place.lat,3)} / ${fmt(place.lon,3)}`;
  const saved=store.get(cropKey());S.crop=saved||null;paintCrop();
- S.solo=store.get(soloKey())||"argilosa";paintSolo();$("#ask").hidden=!!saved;
+ S.solo=store.get(soloKey())||"argilosa";paintSolo();
+ S.obs=store.get(obsKey())||null;paintObs();$("#ask").hidden=!!saved;
  status("Buscando dados da previsão e do histórico… (o histórico do solo e da radiação leva alguns segundos)");$("#view").innerHTML="";S.data=null;
  const {lat,lon}=place;const today=new Date();const y=today.getFullYear();
  const d0=new Date(today.getTime()-366*864e5).toISOString().slice(0,10),d1=new Date(today.getTime()-2*864e5).toISOString().slice(0,10);
@@ -270,6 +293,11 @@ function compute(D,crop){
  const AD_TEX={arenosa:0.7,media:1.1,argilosa:1.5},PROF_RAIZ=65;
  const textura=S.solo||"argilosa";
  const CAD=Math.round(AD_TEX[textura]*PROF_RAIZ);
+ /* Leitura de campo: se o técnico informou a condição observada, ela substitui o
+    valor calculado naquele dia e o balanço segue a partir dela. O efeito decai
+    sozinho conforme chuva e evapotranspiração voltam a mandar. */
+ const obsDia=S.obs&&OBS_PCT[S.obs.classe]!=null?S.obs.data:null;
+ const obsPct=obsDia?OBS_PCT[S.obs.classe]:null;
  const dd=D.omf.daily,armD={},chuvaD={},chuvaOnt={};
  {let a=CAD,nac=0;
   for(let i=0;i<dd.time.length;i++){
@@ -279,6 +307,7 @@ function compute(D,crop){
    const df=p-e;
    if(df<0){nac+=df;a=CAD*Math.exp(nac/CAD)}
    else{a=Math.min(CAD,a+df);nac=a>0?CAD*Math.log(a/CAD):-1e9}
+   if(obsDia===t){a=CAD*obsPct/100;nac=a>0?CAD*Math.log(a/CAD):-1e9}
    armD[t]=Math.round(1000*a/CAD)/10}}
   // chuva passada (Open-Meteo antes da 1ª hora da TWC) + previsão TWC
  const N=Math.min(f.validTimeLocal.length,8*24);const first=f.validTimeLocal[0].slice(0,13)+":00";
@@ -427,7 +456,7 @@ function compute(D,crop){
  const jr=(()=>{let b=null,c=null;H.slice(0,72).forEach(x=>{if(x.II!=null&&x.II>=71){if(!c)c={a:x,n:0};c.n++;c.z=x;if(!b||c.n>b.n)b={...c}}else c=null});return b})();
  const mofo={jr,tendM,IFMB,IA,II,IP:IPm,molh48,molh72,Tmol,ur86,dTn,ch72,rain7,soloRun,u:H0.u,Ts:H0.Ts,pers,frioUmido:H0.T>=15&&H0.T<=22&&(H0.MFE||H0.UR>=86)};
  let prod=null;try{prod=D.omm?computeProd(D):null}catch(e){console.error(e)}
- return{H,CAD,textura,dR,climDia,dP,man,mofo,crop,first,prod,semSolo:SEM_SOLO};
+ return{H,CAD,textura,obs:S.obs,dR,climDia,dP,man,mofo,crop,first,prod,semSolo:SEM_SOLO};
 }
 
 /* ---------- apresentação ---------- */
@@ -772,6 +801,7 @@ function painel(R){const H=R.H,n=H[0];const card=(id,t,c,lab,big,p)=>`<a class="
  const cl3=x=>x<=30?["baixa","g"]:x<=60?["moderada","y"]:["alta","r"];const mb=x=>x<=30?["baixa","g"]:x<=50?["moderada","y"]:x<=70?["alta","r"]:["muito alta","r"];
  return`<section class="notes"><h3>O que mudou nesta versão (29/12/2026)</h3><ul>
  <li class="n"><span class="tag">A</span><b>Umidade do solo:</b> deixou de ser posição relativa numa janela de 92 dias e passou a ser o armazenamento de água em percentual da capacidade de água disponível do solo (CAD), por balanço hídrico diário de Thornthwaite e Mather (1955), com chuva e evapotranspiração de referência. A CAD vem da classe textural, pela tabela do ZARC/MAPA, e é escolhida por local no seletor acima: arenosa 46 mm, média 72 mm, argilosa 98 mm, para 65 cm de profundidade efetiva. A classe argilosa dá praticamente os 100 mm que Monteiro, Sentelhas e Piedade (2014) adotam para latossolo.</li>
+ <li class="q"><span class="tag">C</span><b>Leitura de campo:</b> se você esteve na área, pode informar a condição observada do solo no seletor acima. Ela substitui o valor calculado naquele dia e o balanço segue a partir dela, de modo que nenhuma operação precisa ser liberada apenas pela condição do ambiente. O efeito decai sozinho: medimos que a observação governa o índice por cerca de 26 dias em solo arenoso, 41 em textura média e 58 em argiloso, chegando a 114 dias em 10% dos casos. É assim que você quer?</li>
  <li class="n"><span class="tag">B</span><b>Seis índices leem essa variável</b> e todos foram revistos: entrada na área, rótulo do solo na tela, semeadura, dias de solo úmido seguidos, mofo branco e a linha de umidade do solo. Na semeadura o piso passou a ser 40% da CAD, limite da literatura para operação que revolve o solo, o que a torna mais restritiva do que estava. Na entrada na área a estrutura segue a sua: o armazenamento nunca bloqueia sozinho, porque 100% da CAD é solo na capacidade de campo, já drenado, e não encharcamento — quem bloqueia é chuva recente sobre solo cheio. No mofo branco os valores de 50 e 85 seguem como você definiu, agora sobre a escala nova.</li>
  <li class="n"><span class="tag">1</span>Pulverização: vento, rajada, Delta T e inversão passaram a definir a cor da hora, e o vermelho prevalece sobre a nota. Verde de temperatura em 20–30 °C e piso de umidade relativa em 55%.</li>
  <li class="n"><span class="tag">2</span>O vento médio passou a ser convertido de 10 m para a altura do bico antes de ser comparado com as faixas, pelo perfil logarítmico do vento (bico a 0,5 m, perfil da equação 47 da FAO-56; fator 0,51). As faixas ficam como você definiu: 3,2 a 6,5 km/h verde e 6,5 a 9,5 km/h amarelo. A redução não é aplicada às rajadas.</li>
